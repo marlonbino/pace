@@ -43,6 +43,14 @@ export async function cloud(req:Request){
   return reply({ok:true})
  }
  if(body.owner!==user.id)return reply({error:"Account changed. Please sign in again."},401)
+ if(action==="history"){
+  const rows=await sql`select item->>'revision' as revision,item->>'saved_at' as saved_at from pace_backups cross join lateral jsonb_array_elements(history) as item where owner_id=${user.id} order by (item->>'revision')::bigint desc limit 4`
+  return reply(rows)
+ }
+ if(action==="version"&&Number.isSafeInteger(body.revision)){
+  const [row]=await sql`select item->'document' as document from pace_backups cross join lateral jsonb_array_elements(history) as item where owner_id=${user.id} and item->>'revision'=${String(body.revision)}`
+  return row?reply(row):reply({error:"Version no longer available."},404)
+ }
  if(action==="read"){
   const [row]=await sql`select revision,saved_at,document from pace_backups where owner_id=${user.id}`
   return reply(row||{revision:0})
@@ -52,7 +60,7 @@ export async function cloud(req:Request){
  if(Buffer.byteLength(data)>3000000)return reply({error:"Backup too large. Export a local copy."},413)
  const rows=body.revision===0?
   await sql`insert into pace_backups(owner_id,document) values(${user.id},${data}::jsonb) on conflict do nothing returning revision,saved_at`:
-  await sql`update pace_backups set document=${data}::jsonb,revision=revision+1,saved_at=now() where owner_id=${user.id} and revision=${body.revision} returning revision,saved_at`
+  await sql`update pace_backups set history=jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',saved_at,'document',document)) || (history - 3),document=${data}::jsonb,revision=revision+1,saved_at=now() where owner_id=${user.id} and revision=${body.revision} returning revision,saved_at`
  return rows.length?reply(rows[0]):reply({error:"Backup changed. Review both copies."},409)
  }catch{return reply({error:"Cloud unavailable. Your local data stays on this device."},503)}
 }

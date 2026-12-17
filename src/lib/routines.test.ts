@@ -93,3 +93,18 @@ const slots = slotsInRange({
 assert.equal(slots.length, 24)
 
 console.log("routines ok")
+
+import {firstSlot,completeRoutine} from "./routines.ts"
+const midday=makeRoutine({id:'noon',name:'Move',every:30,windowed:true,windowStart:660,windowEnd:780,firstAfter:true})
+const at=(day:string,time:string)=>Date.parse(day+'T'+time+':00+03:00')
+const day='2026-12-17'
+let cursor=at(day,'09:00')
+for(const t of ['11:30','12:00','12:30','13:00']){
+ const due=firstSlot(midday,cursor,zone)
+ assert.equal(due,at(day,t))
+ cursor=due+1
+}
+assert.equal(firstSlot(midday,cursor,zone),at('2026-12-18','11:30'))
+assert.equal(firstSlot({...midday,weekdays:[1]},cursor,zone),at('2026-12-21','11:30'))
+assert.equal(firstSlot({...midday,monthDay:31},at('2027-02-01','09:00'),zone),at('2027-02-28','11:30'))
+assert.equal(completeRoutine({...midday,mode:'rolling',dueAt:cursor-1},[],cursor,zone).routine.dueAt,at('2026-12-18','11:30'))

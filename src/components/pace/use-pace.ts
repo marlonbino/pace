@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
   armPace,
-  initialData,
+  emptyPace,
   loadPace,
 
   savePace,
@@ -13,7 +13,7 @@ import {
 } from "@/lib/pace"
 
 export function usePace(userId: string | null, authReady: boolean) {
-  const [data, setData] = useState<PaceData>(initialData)
+  const [data, setData] = useState<PaceData>(()=>emptyPace())
   const [playing, setPlaying] = useState(false)
   const [now, setNow] = useState<number | null>(null)
   const [dateLabel, setDateLabel] = useState("")
@@ -41,9 +41,10 @@ export function usePace(userId: string | null, authReady: boolean) {
 
     const stored = loadPace(userId)
     const local = armPace({
-      ...(stored ?? { ...initialData, onboarded: false }),
+      ...(stored ?? emptyPace()),
       live: true,
     })
+    local.onboarded=true
     dataRef.current = local
     setData(local)
     setNow(zoneMinutes(new Date(), local.timeZone))

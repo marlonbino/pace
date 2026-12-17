@@ -6,6 +6,7 @@ import {
   reconcileAll,
   skipRoutine,
   snoozeRoutine,
+  firstSlot,
   toggleRoutinePause,
   type Routine,
   type RoutineEvent,
@@ -80,6 +81,7 @@ export type PaceData = {
   events: PaceEvent[]
   scheduleMode: ScheduleMode
   theme: PaceTheme
+  scheduleZone?: string
   timeZone: string
   displayName: string
   projectDay: number
@@ -141,19 +143,19 @@ export const initialData: PaceData = {
   book: 87 * 60 + 50,
   doneCount: 0,
   missed: 0,
-  saving: 22000,
+  saving: 0,
   savingTarget: 30000,
-  savingName: "Monthly savings",
-  projectName: "Website redesign",
+  savingName: "",
+  projectName: "",
   projectDays: 5,
-  tasks: SAMPLE.map((name, i) => ({ name, done: i < 5 })),
+  tasks: [],
   extras: [],
   promptedKey: "",
   events: [],
   scheduleMode: "fixed",
   theme: "time",
   timeZone: "local",
-  displayName: "Marlon",
+  displayName: "there",
   projectDay: 3,
   snoozeMin: 5,
   pausedUntil: 0,
@@ -177,11 +179,7 @@ export const initialData: PaceData = {
   goalPeriods: [],
   carrySavings: false,
   priority: "normal",
-  routines: [
-    makeRoutine({ id: "routine", name: "Routine check", every: 30, leadSec: 12 * 60 + 46 }),
-    makeRoutine({ id: "water", name: "Drink water", every: 60, leadSec: 42 * 60 + 20 }),
-    makeRoutine({ id: "book", name: "Read a book", every: 120, leadSec: 87 * 60 + 50 }),
-  ],
+  routines: [],
 }
 
 export const PRESETS = [
@@ -193,33 +191,25 @@ export const PRESETS = [
   { id: "night", label: "Night", minutes: 1290 },
 ] as const
 
-export function weekBars(events: PaceEvent[], now = Date.now()) {
-  const start = nairobiDayStart(now)
-  return Array.from({ length: 7 }, (_, index) => {
-    const at = start - (6 - index) * 86400000 + 3_600_000
-    const key = nairobiDayKey(at)
-    const letter = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Africa/Nairobi",
-      weekday: "narrow",
-    }).format(new Date(at))
-    const kept = events.filter((event) => event.kind === "kept" && nairobiDayKey(event.at) === key).length
-    return { id: key, d: letter, v: kept }
+export function weekBars(events: PaceEvent[], now = Date.now(), zone="local", count=7) {
+  const timeZone=zoneName(zone)
+  const keys=new Intl.DateTimeFormat("sv-SE",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
+  const daily=new Map<string,number>()
+  for(const e of events)if(e.kind==="kept"){
+    const key=keys.format(e.at)
+    daily.set(key,(daily.get(key)??0)+1)
+  }
+  const {year,month,day}=zoneParts(now,timeZone)
+  const letters=new Intl.DateTimeFormat("en-US",{weekday:"narrow",timeZone:"UTC"})
+  return Array.from({length:count},(_,i)=>{
+    const date=new Date(Date.UTC(year,month-1,day-count+1+i))
+    const id=date.toISOString().slice(0,10)
+    return {id,d:letters.format(date),v:daily.get(id)??0}
   })
 }
 
-export function nairobiDayKey(ms: number) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Nairobi",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(ms))
-}
-
-function nairobiDayStart(now: number) {
-  const key = nairobiDayKey(now)
-  const [year, month, day] = key.split("-").map(Number)
-  return Date.UTC(year, month - 1, day) - 3 * 3_600_000
+export function nairobiDayKey(ms:number){
+  return new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Nairobi"}).format(ms)
 }
 
 export function remainingSec(dueAt: number, now = Date.now()) {
@@ -277,11 +267,12 @@ export function withClock(d: PaceData, now = Date.now()): PaceData {
   const hero = synced.routines.slice().sort((a, b) => a.dueAt - b.dueAt)[0]
   const water = synced.routines.find((routine) => routine.id === "water")
   const book = synced.routines.find((routine) => routine.id === "book")
-  const day = nairobiDayKey(now)
+  const fmt = new Intl.DateTimeFormat("sv-SE",{timeZone:zoneName(synced.timeZone)})
+  const day = fmt.format(now)
   let doneCount = 0
   let missed = 0
   for (const event of synced.events) {
-    if (nairobiDayKey(event.at) !== day) continue
+    if (fmt.format(event.at) !== day) continue
     if (event.kind === "kept") doneCount += 1
     else if (event.kind === "missed") missed += 1
   }
@@ -540,7 +531,7 @@ export function zoneMinutes(date = new Date(), zone: string = "local") {
 export function zoneDate(date = new Date(), zone: string = "local") {
   try {
     return new Intl.DateTimeFormat("en-GB", {
-      timeZone: zone === "local" ? undefined : zone,
+    timeZone: zone === "local" ? undefined : zone,
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -621,6 +612,7 @@ function monthKey(now: number, zone: string) {
 }
 
 function rollSavings(d: PaceData, now: number): PaceData {
+  if(!d.savingName)return d
   const key = monthKey(now, d.timeZone)
   if (!d.goalPeriod) return { ...d, goalPeriod: key }
   if (d.goalPeriod === key) return d
@@ -634,6 +626,11 @@ function rollSavings(d: PaceData, now: number): PaceData {
 }
 
 export function tick(d: PaceData, nowMs = Date.now()): PaceData {
+  const zone=zoneName(d.timeZone)
+  if(d.scheduleZone!==zone){
+    const moved=!!d.scheduleZone
+    d={...d,scheduleZone:zone,routines:d.routines.map(r=>r.windowed && moved ? {...r,countedFrom:nowMs,dueAt:firstSlot(r,nowMs,zone),snoozedSlot:0,snoozedUntil:0}:r)}
+  }
   const rolled = rollSavings(d, nowMs)
   const result = reconcileAll(rolled.routines, rolled.events, nowMs, zoneName(rolled.timeZone))
   return withClock({ ...rolled, routines: result.routines, events: result.events as PaceData["events"] }, nowMs)
@@ -721,7 +718,8 @@ export function parsePace(o: Partial<PaceData>): PaceData {
     events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 10000) : [],
     scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
     theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" || o.theme === "time" ? o.theme : "time",
-    timeZone: zone === "local" ? "local" : zone,
+    scheduleZone: o.scheduleZone ?? (zone==="local"?undefined:zone),
+    timeZone:"local",
     displayName: str(o.displayName, initialData.displayName).slice(0, 40),
     projectDay: Math.max(1, Math.round(num(o.projectDay, initialData.projectDay))),
     snoozeMin: Math.max(1, Math.round(num(o.snoozeMin, initialData.snoozeMin))),
@@ -805,15 +803,15 @@ export function emptyPace(name = "there"): PaceData {
   return {
     ...initialData,
     displayName: name,
-    activityName: "First routine",
-    seconds: 30 * 60,
+    activityName: "",
+    seconds: 0,
     water: 0,
     book: 0,
     waterDueAt: 0,
     bookDueAt: 0,
     saving: 0,
-    savingName: "Savings",
-    projectName: "Project",
+    savingName: "",
+    projectName: "",
     tasks: [],
     extras: [],
     events: [],
@@ -821,7 +819,7 @@ export function emptyPace(name = "there"): PaceData {
     onboarded: true,
     live: true,
     projectDay: 1,
-    routines: [makeRoutine({ id: "first", name: "First routine", every: 30, leadSec: 30 * 60 })],
+    routines: [],
   }
 }
 

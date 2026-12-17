@@ -1,4 +1,5 @@
 import {
+  zoneParts,
   gridMisses,
   judgeFixed,
   nextDue,
@@ -33,6 +34,7 @@ export type Routine = {
   windowStart: number
   windowEnd: number
   firstAfter: boolean
+  monthDay?: number
   weekdays: number[]
   excludedDates: string[]
   graceMin: number
@@ -60,6 +62,7 @@ export function makeRoutine(input: Partial<Routine> & { id: string; name: string
     windowStart: input.windowStart ?? 23 * 60,
     windowEnd: input.windowEnd ?? 11 * 60,
     firstAfter: input.firstAfter !== false,
+    monthDay: input.monthDay && input.monthDay>=1 && input.monthDay<=31 ? Math.trunc(input.monthDay) : undefined,
     weekdays: input.weekdays ?? [],
     excludedDates: input.excludedDates ?? [],
     graceMin: input.graceMin ?? 5,
@@ -76,24 +79,37 @@ function addEvent(events: RoutineEvent[], event: RoutineEvent): RoutineEvent[] {
   return [event, ...events].slice(0, 2000)
 }
 
+function windowSlots(r: Routine, fromMs:number, toMs:number, timeZone:string) {
+  return slotsInRange({activityId:r.id,timeZone,startMin:r.windowStart,endMin:r.windowEnd,everyMin:r.every,
+    firstAfter:r.firstAfter,monthDay:r.monthDay,weekdays:r.weekdays,excluded:r.excludedDates,
+    fromMs,toMs,pauseFrom:r.pauseFrom,pauseUntil:r.pausedUntil})
+}
+
+export function firstSlot(r: Routine, from:number, zone:string) {
+  let start = Math.max(from,r.pausedUntil)
+  for(const days of [2,8,32,64,90,90,90,90]){
+    const end=start+days*86400000
+    const slot=windowSlots(r,start,end,zone)[0]
+    if(slot)return slot.at
+    start=end+1
+  }
+  return 0
+}
+
 function nextSlot(routine: Routine, now: number, timeZone: string) {
-  if (routine.mode === "rolling") return now + routine.every * 60_000
+  if (routine.mode === "rolling") {
+    const candidate=now+routine.every*60000
+    if(!routine.windowed)return candidate
+    const last=windowSlots(routine,now-86400000,now,timeZone).at(-1)
+    if(last){
+      const duration=(routine.windowEnd-routine.windowStart+1440)%1440||1440
+      const offset=(zoneParts(last.at,timeZone).hour*60+zoneParts(last.at,timeZone).minute-routine.windowStart+1440)%1440
+      if(candidate<=last.at+(duration-offset)*60000)return candidate
+    }
+    return firstSlot(routine,candidate,timeZone)
+  }
   if (!routine.windowed) return nextDue(routine.dueAt > 0 ? routine.dueAt : now, now, routine.every, "fixed")
-  const slots = slotsInRange({
-    activityId: routine.id,
-    timeZone,
-    startMin: routine.windowStart,
-    endMin: routine.windowEnd,
-    everyMin: routine.every,
-    firstAfter: routine.firstAfter,
-    weekdays: routine.weekdays.length ? routine.weekdays : null,
-    excluded: routine.excludedDates,
-    fromMs: now - 60_000,
-    toMs: now + 48 * 3_600_000,
-    pauseFrom: routine.pauseFrom,
-    pauseUntil: routine.pausedUntil,
-  })
-  return slots.find((slot) => slot.at > routine.dueAt)?.at ?? now + routine.every * 60_000
+  return firstSlot(routine,Math.max(routine.dueAt,now)+1,timeZone)
 }
 
 export function completeRoutine(routine: Routine, events: RoutineEvent[], now: number, timeZone: string) {
@@ -142,38 +158,35 @@ export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: 
   let next = routine.countedFrom > 0 ? routine : { ...routine, countedFrom: routine.dueAt > 0 ? routine.dueAt : now }
   if (next.paused) return { routine: next, events }
   if (next.pausedUntil > now && now >= next.pauseFrom) return { routine: next, events }
+  if(next.windowed && (!next.dueAt || (next.dueAt>=next.pauseFrom && next.dueAt<next.pausedUntil))){
+    next={...next,dueAt:firstSlot(next,Math.max(next.countedFrom,next.pausedUntil),timeZone)}
+  }
+  if(next.windowed && (!next.dueAt || next.dueAt>now || next.snoozedUntil>now))return {routine:next,events}
   const grace = Math.max(0, next.graceMin) * 60_000
   if (next.mode === "rolling") {
     if (next.snoozedUntil > now) return { routine: next, events }
     const gap = rollingAfterGap(next.dueAt, now, next.every, grace)
     if (gap.missed.length && gap.missed[0] >= next.countedFrom) {
       events = addEvent(events, { id: `${next.id}:${gap.missed[0]}`, kind: "missed", name: next.name, at: gap.missed[0] })
-      next = { ...next, dueAt: gap.next, snoozedUntil: 0, snoozedSlot: 0 }
+      next = { ...next, dueAt: next.windowed ? nextSlot(next,now,timeZone) : gap.next, snoozedUntil: 0, snoozedSlot: 0 }
     }
     return { routine: next, events }
   }
   if (next.windowed) {
-    const slots = slotsInRange({
-      activityId: next.id,
-      timeZone,
-      startMin: next.windowStart,
-      endMin: next.windowEnd,
-      everyMin: next.every,
-      firstAfter: next.firstAfter,
-      weekdays: next.weekdays.length ? next.weekdays : null,
-      excluded: next.excludedDates,
-      fromMs: next.countedFrom,
-      toMs: now + 36 * 3_600_000,
-      pauseFrom: next.pauseFrom,
-      pauseUntil: next.pausedUntil,
-    })
+    if(now<=next.dueAt+grace)return {routine:next,events}
+    const slots: ReturnType<typeof slotsInRange> = []
+    for(let from=Math.max(next.countedFrom,next.dueAt);from<=now;){
+      const end=Math.min(from+90*86400000,now)
+      slots.push(...windowSlots(next,from,end,timeZone))
+      from=end+1
+    }
     const done = new Set(events.filter((event) => event.kind === "kept" || event.kind === "skipped").map((event) => event.id))
     const judged = judgeFixed(slots, done, new Set(), now, grace)
     for (const slot of judged.missed) {
       if (next.snoozedUntil > now && slot.at === next.snoozedSlot) continue
       events = addEvent(events, { id: slot.id, kind: "missed", name: next.name, at: slot.at })
     }
-    if (judged.next) next = { ...next, dueAt: judged.next.at }
+    next = { ...next, dueAt: judged.next?.at ?? firstSlot(next, now+1, timeZone), snoozedUntil:0, snoozedSlot:0 }
     return { routine: next, events }
   }
   const grid = gridMisses(next.dueAt, now, next.every, grace, next.countedFrom)

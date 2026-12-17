@@ -8,7 +8,7 @@ async function session(register){
  page.on('pageerror',e=>console.log(e.name))
  const click=name=>page.getByRole('button',{name,exact:true}).click()
  await page.goto('https://pace-sigma-ten.vercel.app/',{waitUntil:'domcontentloaded'})
- await click('Start fresh')
+
  await click('You')
  if(register)await click('Create a Pace account')
  await page.getByPlaceholder('Email address').fill(email)
@@ -20,12 +20,13 @@ async function session(register){
 }
 try{
  const one=await session(true)
- await one.getByText(/Backed up/).waitFor()
+ await one.getByText(/Last backup/).waitFor()
  await one.context().setOffline(true)
  await one.getByRole('textbox',{name:'Name',exact:true}).fill('Offline transfer test')
  await one.getByRole('textbox',{name:'Name',exact:true}).blur()
  await one.getByText(/Offline ·/).waitFor()
  await one.context().setOffline(false)
+ await one.getByRole('button',{name:'Sync now'}).click()
  await one.getByText(/Backed up/).waitFor()
  const two=await session(false)
  await two.getByRole('heading',{name:'Offline transfer test',exact:true}).waitFor()

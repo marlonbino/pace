@@ -9,7 +9,7 @@ export function planned(data:PaceData,from:number,to:number,zone:string){
    if(r.snoozedUntil)times.add(r.snoozedUntil)
    if(r.mode==='rolling')times.add(r.snoozedUntil||r.dueAt)
    else if(r.windowed){
-    const slots=slotsInRange({activityId:r.id,timeZone:zone,startMin:r.windowStart,endMin:r.windowEnd,everyMin:r.every,firstAfter:r.firstAfter,weekdays:r.weekdays.length?r.weekdays:null,excluded:r.excludedDates,fromMs:start,toMs:to,pauseFrom:r.pauseFrom,pauseUntil:r.pausedUntil})
+    const slots=slotsInRange({activityId:r.id,monthDay:r.monthDay,timeZone:zone,startMin:r.windowStart,endMin:r.windowEnd,everyMin:r.every,firstAfter:r.firstAfter,weekdays:r.weekdays.length?r.weekdays:null,excluded:r.excludedDates,fromMs:start,toMs:to,pauseFrom:r.pauseFrom,pauseUntil:r.pausedUntil})
     for(const s of slots)if(s.at>=r.dueAt && s.at!==r.snoozedSlot)times.add(s.at)
    }else{
     const step=Math.max(1,r.every)*60000

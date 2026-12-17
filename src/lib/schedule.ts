@@ -40,7 +40,7 @@ export function scheduleSummary(startMin: number, endMin: number, everyMin: numb
   const count = reminderCount(startMin, endMin, everyMin, firstAfterInterval)
   const overnight = endMin <= startMin
   const first = (startMin + (firstAfterInterval ? everyMin : 0)) % 1440
-  const last = endMin
+  const last = first + Math.max(0,count-1)*everyMin
   const day = overnight ? "every day, continuing into the next morning" : "every day"
   return `You'll receive ${count} reminders ${day}, starting at ${clockFromMinutes(first)} and ending at ${clockFromMinutes(last)}${overnight ? " the following morning" : ""}.`
 }
@@ -114,9 +114,11 @@ export type Slot = { id: string; at: number }
 
 const WEEKDAY: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
 
+const formatters = new Map<string,Intl.DateTimeFormat>()
 export function zoneParts(ms: number, timeZone: string) {
-  const map = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
+  let fmt = formatters.get(timeZone)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -126,7 +128,9 @@ export function zoneParts(ms: number, timeZone: string) {
       weekday: "short",
       hourCycle: "h23",
     })
-      .formatToParts(new Date(ms))
+    formatters.set(timeZone,fmt)
+  }
+  const map = Object.fromEntries(fmt.formatToParts(new Date(ms))
       .map((part) => [part.type, part.value]),
   )
   return {
@@ -156,6 +160,7 @@ function dateKey(year: number, month: number, day: number) {
 }
 
 export type WindowQuery = {
+  monthDay?: number
   activityId: string
   timeZone: string
   startMin: number
@@ -181,7 +186,7 @@ export function slotsInRange(spec: WindowQuery): Slot[] {
     const part = zoneParts(day, spec.timeZone)
     const key = dateKey(part.year, part.month, part.day)
     const allowed = !spec.weekdays || spec.weekdays.length === 0 || spec.weekdays.includes(part.weekday)
-    if (allowed && !spec.excluded.includes(key)) {
+    if (allowed && (!spec.monthDay || part.day === Math.min(spec.monthDay,new Date(Date.UTC(part.year,part.month,0)).getUTCDate())) && !spec.excluded.includes(key)) {
       const minutes = occurrenceMinutes(spec.startMin, spec.endMin, spec.everyMin, spec.firstAfter)
       const overnight = spec.endMin <= spec.startMin
       for (const minute of minutes) {
