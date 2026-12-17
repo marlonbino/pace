@@ -14,6 +14,9 @@
 - [x] Yes/no goal type
 - [x] Search on Targets, duplicate, and an agenda of the next intervals
 - [x] Delete the signed-in row and clear this device after typing delete
-- [ ] Calendar month, heatmap, and briefing screens
+- [x] Every routine uses the same scheduler, including ones the user creates
+- [x] Editing, pausing, or deleting one routine leaves the others in place
+- [x] Sixteen-week heatmap and a briefing sheet from real counts
+- [ ] A month calendar, not only the agenda list
 - [ ] Two-account test against Neon
 - [ ] Android project and debug APK

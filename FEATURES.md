@@ -15,9 +15,9 @@ Status words: implemented and verified, implemented but not fully verified, part
 
 ## Scheduling
 
-- **Implemented and verified.** Fixed windows keep every elapsed slot. The 11 PM–11 AM case is 24 scheduled, 3 kept, 21 missed, 12.5%. Completion-based gaps stay one missed slot. Pauses, excluded dates, and weekdays remove slots before they can be missed. `src/lib/schedule.ts`.
-- **Implemented, not fully verified in the browser.** The activity editor can set the window, first-reminder rule, weekdays, excluded dates, grace, snooze, and priority. Saving an edit turns that window on for the main routine. Alerts during quiet hours are suppressed unless priority is high. A batch of misses does not open one sheet per slot.
-- **Partial.** A newly created extra stores the window fields. The automatic miss pass currently runs on the main routine, not on every extra. Occurrences from before this version are not backfilled.
+- **Implemented and verified.** `src/lib/routines.ts` is the only reconciliation path. Each routine has its own fixed or completion-based mode, weekdays, overnight window, excluded dates, grace, snooze, pause, priority, and alert style. Two overnight routines in the test each record 24 slot ids, 48 in total. Pausing or editing one does not move the other. Deleting one leaves the other.
+- **Implemented, not fully verified in the browser.** The form creates and edits a routine by id. The old water and book rows are sample routines in the document, not branches in the engine. A fresh start has a single routine.
+
 
 ## Goals, projects, one-time
 

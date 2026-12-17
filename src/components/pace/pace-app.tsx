@@ -42,7 +42,7 @@ import {
   PRESETS,
   promiseList,
   quietNow,
-  rescheduleRoutine,
+  removeRoutine,
   sampleMilestones,
   sceneName,
   skipPromise,
@@ -55,22 +55,24 @@ import {
   type Task,
 } from "@/lib/pace"
 import { consistencyExact, distributeTasks, expectedByDay, recoveryPlan, scheduleSummary } from "@/lib/schedule"
+import { makeRoutine } from "@/lib/routines"
 import { cn } from "@/lib/utils"
 
 type Tab = "today" | "targets" | "rhythm" | "you"
 
 type Sheet =
   | { kind: "options" }
-  | { kind: "routine"; name: string; every: number; which: "water" | "book" }
+  | { kind: "routine"; id: string }
   | { kind: "project" }
   | { kind: "goal" }
   | { kind: "choose" }
-  | { kind: "create"; type: TargetType; edit?: boolean }
+  | { kind: "create"; type: TargetType; edit?: boolean; id?: string }
   | { kind: "extra"; id: string }
   | { kind: "reminder" }
   | { kind: "daylight" }
   | { kind: "welcome" }
   | { kind: "agenda" }
+  | { kind: "briefing" }
 
 function Mark() {
   return (
@@ -221,15 +223,20 @@ export function PaceApp() {
     return () => window.clearTimeout(id)
   }, [toast])
 
-  const hero = promiseList(data)[0]
+  const hero = promiseList(data)[0] ?? { id: "", name: "Nothing due", every: 30, seconds: 0, dueAt: 0 }
   const dueKey = `${hero.id}:${hero.dueAt}`
 
   useEffect(() => {
-    if (data.routineDueAt <= 0 || hero.seconds > 0 || data.promptedKey === dueKey) return
-    if (data.paused && hero.id === "routine") return
-    if (data.pausedUntil > Date.now() && hero.id === "routine") return
-    if (now != null && quietNow(data, now) && data.priority !== "high") return
+    const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
+    if (!hero.id || data.routines.length === 0 || hero.seconds > 0 || data.promptedKey === dueKey) return
+    if (heroRoutine?.paused || (heroRoutine && heroRoutine.pausedUntil > Date.now())) return
+    if (now != null && quietNow(data, now) && heroRoutine?.priority !== "high") return
     markPrompted(dueKey)
+    if (heroRoutine?.alert === "silent") {
+      if (sheet) setToast(`${hero.name} is due.`)
+      else setSheet({ kind: "reminder" })
+      return
+    }
     if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         new Notification(hero.name, { body: "This one is due.", tag: hero.id })
@@ -239,7 +246,7 @@ export function PaceApp() {
     }
     if (sheet) setToast(`${hero.name} is due.`)
     else setSheet({ kind: "reminder" })
-  }, [data.routineDueAt, data.paused, data.pausedUntil, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
+  }, [data.routines, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
 
   const rate = consistency(data.doneCount, data.missed)
 
@@ -272,8 +279,9 @@ export function PaceApp() {
 
   function finishActive() {
     const current = promiseList(data)[0]
-    if (data.paused && current.id === "routine") {
-      pace.commit(pauseRoutine(data))
+    const routine = data.routines.find((item) => item.id === current.id)
+    if (routine?.paused) {
+      pace.commit(pauseRoutine(data, Date.now(), current.id))
       notify("Resumed.")
       return
     }
@@ -285,11 +293,12 @@ export function PaceApp() {
     notify(`${current.name} completed. Next is ${following.name}.`)
   }
 
-  function snooze(which?: "water" | "book") {
-    const id = which ?? promiseList(data)[0].id
-    pace.commit(snoozePromise(data, id))
+  function snooze(id?: string) {
+    const target = id ?? promiseList(data)[0].id
+    const routine = data.routines.find((item) => item.id === target)
+    pace.commit(snoozePromise(data, target))
     close()
-    notify("Snoozed for 5 minutes.")
+    notify(`Snoozed for ${routine?.snoozeMin ?? data.snoozeMin} minutes.`)
   }
 
   function skipActive() {
@@ -299,10 +308,12 @@ export function PaceApp() {
   }
 
   function togglePause() {
-    const next = pauseRoutine(data)
+    const id = promiseList(data)[0]?.id
+    const next = pauseRoutine(data, Date.now(), id)
+    const routine = next.routines.find((item) => item.id === id)
     pace.commit(next)
     close()
-    notify(next.paused ? "Paused." : "Resumed.")
+    notify(routine?.paused ? "Paused." : "Resumed.")
   }
 
   const page =
@@ -314,37 +325,20 @@ export function PaceApp() {
         onDone={finishActive}
         onSnooze={() => snooze()}
         onMore={() => setSheet({ kind: "options" })}
-        onRoutine={(which) => {
-          if (which === "water" || which === "book") {
-            setSheet({
-              kind: "routine",
-              which,
-              name: which === "water" ? "Drink water" : "Read a book",
-              every: which === "water" ? 60 : 120,
-            })
-            return
-          }
-          setSheet({ kind: "extra", id: which })
-        }}
+        onRoutine={(id) => setSheet({ kind: "routine", id })}
         onProject={() => setSheet({ kind: "project" })}
         onGoal={() => setSheet({ kind: "goal" })}
         onExtra={(id) => setSheet({ kind: "extra", id })}
         onRhythm={() => setTab("rhythm")}
         onAgenda={() => setSheet({ kind: "agenda" })}
+        onBriefing={() => setSheet({ kind: "briefing" })}
       />
     ) : tab === "targets" ? (
       <Targets
         data={data}
         onNew={() => setSheet({ kind: "choose" })}
         onActive={() => setSheet({ kind: "options" })}
-        onRoutine={(which) =>
-          setSheet({
-            kind: "routine",
-            which,
-            name: which === "water" ? "Drink water" : "Read a book",
-            every: which === "water" ? 60 : 120,
-          })
-        }
+        onRoutine={(id) => setSheet({ kind: "routine", id })}
         onProject={() => setSheet({ kind: "project" })}
         onGoal={() => setSheet({ kind: "goal" })}
         onExtra={(id) => setSheet({ kind: "extra", id })}
@@ -400,7 +394,7 @@ export function PaceApp() {
             onSnooze={snooze}
             onSkip={skipActive}
             onPause={togglePause}
-            onEdit={() => setSheet({ kind: "create", type: "repeat", edit: true })}
+            onEdit={() => setSheet({ kind: "create", type: "repeat", edit: true, id: promiseList(data)[0]?.id })}
             onChoose={(type) => setSheet({ kind: "create", type })}
             onBack={() => setSheet({ kind: "choose" })}
             notify={notify}
@@ -472,6 +466,7 @@ function Today({
   onExtra,
   onRhythm,
   onAgenda,
+  onBriefing,
 }: {
   data: PaceData
   now: number | null
@@ -485,12 +480,15 @@ function Today({
   onExtra: (id: string) => void
   onRhythm: () => void
   onAgenda: () => void
+  onBriefing: () => void
 }) {
   const list = promiseList(data)
-  const hero = list[0]
+  const hero = list[0] ?? { id: "", name: "Nothing waiting", every: 30, seconds: 0, dueAt: 0 }
   const rest = list.slice(1)
-  const due =
-    data.paused && hero.id === "routine"
+  const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
+  const due = !hero.id
+    ? "Add a routine when you want one."
+    : heroRoutine?.paused
       ? "Paused"
       : hero.seconds === 0
         ? "Due now"
@@ -500,7 +498,7 @@ function Today({
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
   const goalPct = Math.min(100, Math.round((data.saving / data.savingTarget) * 100))
-  const resume = data.paused && hero.id === "routine"
+  const resume = !!heroRoutine?.paused
 
   return (
     <div className="px-6 pt-4 pb-6">
@@ -516,6 +514,9 @@ function Today({
         {dateLabel || "Today"}
         <button type="button" className="ml-3 font-medium text-foreground" onClick={onAgenda}>
           Agenda
+        </button>
+        <button type="button" className="ml-3 font-medium text-foreground" onClick={onBriefing}>
+          Briefing
         </button>
       </p>
 
@@ -549,7 +550,7 @@ function Today({
               title={item.name}
               meta={everyLabel(item.every)}
               remain={countdownLabel(item.seconds)}
-              onClick={() => (item.id === "routine" ? onMore() : onRoutine(item.id))}
+              onClick={() => (data.routines.some((routine) => routine.id === item.id) ? onRoutine(item.id) : onExtra(item.id))}
             />
           ))}
         </div>
@@ -652,7 +653,7 @@ function Targets({
   data: PaceData
   onNew: () => void
   onActive: () => void
-  onRoutine: (which: "water" | "book") => void
+  onRoutine: (id: string) => void
   onProject: () => void
   onGoal: () => void
   onExtra: (id: string) => void
@@ -672,9 +673,17 @@ function Targets({
         New target
       </Button>
       <div className="mt-4">
-        {show(data.activityName) && <TargetRow icon={<ClockIcon className="size-4" strokeWidth={1.75} />} title={data.activityName} meta={everyLabel(data.interval)} onClick={onActive} />}
-        {show("Drink water") && <TargetRow icon={<Droplets className="size-4" strokeWidth={1.75} />} title="Drink water" meta="Every hour" onClick={() => onRoutine("water")} />}
-        {show("Read a book") && <TargetRow icon={<BookOpen className="size-4" strokeWidth={1.75} />} title="Read a book" meta="Every 2 hours" onClick={() => onRoutine("book")} />}
+        {data.routines
+          .filter((routine) => show(routine.name))
+          .map((routine) => (
+            <TargetRow
+              key={routine.id}
+              icon={<ClockIcon className="size-4" strokeWidth={1.75} />}
+              title={routine.name}
+              meta={everyLabel(routine.every)}
+              onClick={() => onRoutine(routine.id)}
+            />
+          ))}
         {show(data.projectName) && <TargetRow icon={<Folder className="size-4" strokeWidth={1.75} />} title={data.projectName} meta={`${done} of ${data.tasks.length} milestones`} onClick={onProject} />}
         {show(data.savingName) && <TargetRow icon={<Target className="size-4" strokeWidth={1.75} />} title={data.savingName} meta={money(data.saving)} onClick={onGoal} />}
         {extras.map((extra) => (
@@ -732,8 +741,29 @@ function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
         )}
       </div>
       <p className="mt-4 text-sm text-muted-foreground">Each bar is a real day. Nothing here is filled in for show.</p>
+      <h2 className="mt-10 text-base font-medium">Last sixteen weeks</h2>
+      <div className="mt-4 grid grid-cols-7 gap-1" aria-label="Consistency heatmap">
+        {heatCells(data.events).map((cell) => (
+          <span
+            key={cell.key}
+            title={`${cell.key}: ${cell.kept} kept`}
+            className="aspect-square rounded-sm bg-foreground"
+            style={{ opacity: cell.kept === 0 ? 0.08 : Math.min(1, 0.25 + cell.kept * 0.2) }}
+          />
+        ))}
+      </div>
     </div>
   )
+}
+
+function heatCells(events: PaceData["events"]) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return Array.from({ length: 16 * 7 }, (_, index) => {
+    const day = new Date(today.getTime() - (16 * 7 - 1 - index) * 86_400_000)
+    const kept = events.filter((event) => event.kind === "kept" && new Date(event.at).toDateString() === day.toDateString()).length
+    return { key: day.toISOString().slice(0, 10), kept }
+  })
 }
 
 function You({
@@ -914,7 +944,7 @@ function PaceSheet({
   data: PaceData
   onClose: () => void
   onDone: () => void
-  onSnooze: (which?: "water" | "book") => void
+  onSnooze: (id?: string) => void
   onSkip: () => void
   onPause: () => void
   onEdit: () => void
@@ -998,7 +1028,7 @@ function SheetBody(props: {
   titleId: string
   onClose: () => void
   onDone: () => void
-  onSnooze: (which?: "water" | "book") => void
+  onSnooze: (id?: string) => void
   onSkip: () => void
   onPause: () => void
   onEdit: () => void
@@ -1014,19 +1044,27 @@ function SheetBody(props: {
 }) {
   const { sheet, data } = props
   const hero = promiseList(data)[0]
-  if (sheet.kind === "agenda") {
-    const lines: string[] = []
-    let at = data.routineDueAt
-    for (let i = 0; i < 6 && at > 0; i += 1) {
-      lines.push(new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))
-      at += data.interval * 60_000
-    }
+  if (sheet.kind === "briefing") {
+    const waiting = promiseList(data)
+    const next = waiting[0]
+    const behind = data.tasks.filter((task) => !task.done).length
     return (
-      <SheetFrame titleId={props.titleId} title="Agenda" description={data.windowed ? "The window below is the one on the clock." : "The next intervals from the current due time."}>
-        {lines.map((line) => (
-          <p key={line} className="border-t border-border py-3 text-sm first:border-t-0">{data.activityName} · {line}</p>
+      <SheetFrame titleId={props.titleId} title={`Briefing for ${data.displayName}`} description="Counted from this pace. Nothing here is guessed.">
+        <p className="text-sm text-muted-foreground">{data.routines.length} routines. {data.doneCount} kept today. {data.missed} missed today.</p>
+        <p className="mt-3 text-sm">{next ? `Next is ${next.name}.` : "Nothing is waiting."}</p>
+        <p className="mt-3 text-sm text-muted-foreground">{behind} milestones are still open on {data.projectName}.</p>
+      </SheetFrame>
+    )
+  }
+  if (sheet.kind === "agenda") {
+    return (
+      <SheetFrame titleId={props.titleId} title="Agenda" description="Each routine keeps its own next time.">
+        {data.routines.map((routine) => (
+          <p key={routine.id} className="border-t border-border py-3 text-sm first:border-t-0">
+            {routine.name} · {routine.dueAt ? new Date(routine.dueAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Not armed"}
+          </p>
         ))}
-        {data.windowed && <p className="mt-3 text-sm text-muted-foreground">{data.weekdays.length ? "Selected days only." : "Every day."} Quiet hours still apply to alerts.</p>}
+        {data.routines.length === 0 && <p className="text-sm text-muted-foreground">No routines yet.</p>}
       </SheetFrame>
     )
   }
@@ -1095,20 +1133,20 @@ function SheetBody(props: {
           <Button variant="secondary" className="w-full" onClick={() => props.onSnooze()}>
             Snooze 5 min
           </Button>
-          {hero.id === "routine" && (
+          {data.routines.some((routine) => routine.id === hero.id) && (
             <Button
               variant="secondary"
               className="w-full"
               onClick={() => {
-                props.commit(pauseFor(data, 3 * 24 * 60 * 60 * 1000))
+                props.commit(pauseFor(data, 3 * 24 * 60 * 60 * 1000, Date.now(), hero.id))
                 props.onClose()
-                props.notify("Paused for 3 days. Those days are not missed.")
+                props.notify("Paused for 3 days. Those slots are not missed.")
               }}
             >
               Pause 3 days
             </Button>
           )}
-          {hero.id === "routine" && (
+          {data.routines.some((routine) => routine.id === hero.id) && (
             <Button variant="secondary" className="w-full" onClick={props.onEdit}>
               Edit activity
             </Button>
@@ -1121,25 +1159,37 @@ function SheetBody(props: {
     )
   }
   if (sheet.kind === "routine") {
-    const remain = sheet.which === "water" ? data.water : data.book
+    const routine = data.routines.find((item) => item.id === sheet.id)
+    if (!routine) return null
+    const item = promiseList(data).find((entry) => entry.id === routine.id)
     return (
-      <SheetFrame titleId={props.titleId} title={sheet.name} description={everyLabel(sheet.every)}>
-        <p className="display text-5xl">{countdownLabel(remain)}</p>
+      <SheetFrame titleId={props.titleId} title={routine.name} description={everyLabel(routine.every)}>
+        <p className="display text-5xl">{countdownLabel(item?.seconds ?? 0)}</p>
         <div className="mt-6 flex flex-col gap-2">
           <Button
             className="w-full"
             onClick={() => {
-              const next = keepPromise(data, sheet.which)
-              props.commit(next)
+              props.commit(keepPromise(data, routine.id))
               props.onClose()
-              props.notify(`Kept. ${next.doneCount} today.`)
+              props.notify("Kept.")
             }}
           >
             <Check className="size-4" strokeWidth={2} />
             Mark done
           </Button>
-          <Button variant="secondary" className="w-full" onClick={() => props.onSnooze(sheet.which)}>
-            Snooze 5 min
+          <Button variant="secondary" className="w-full" onClick={() => props.onSnooze(routine.id)}>
+            Snooze {routine.snoozeMin} min
+          </Button>
+          <Button
+            variant="ghost"
+            className="w-full text-muted-foreground"
+            onClick={() => {
+              props.commit(removeRoutine(data, routine.id))
+              props.onClose()
+              props.notify("Removed. The others are unchanged.")
+            }}
+          >
+            Remove
           </Button>
         </div>
       </SheetFrame>
@@ -1199,9 +1249,10 @@ function SheetBody(props: {
   if (sheet.kind === "create") {
     return (
       <CreateForm
-        key={`${sheet.type}-${sheet.edit ? "edit" : "new"}`}
+        key={`${sheet.type}-${sheet.id ?? "new"}-${sheet.edit ? "edit" : "new"}`}
         type={sheet.type}
         edit={!!sheet.edit}
+        routineId={sheet.id}
         data={data}
         titleId={props.titleId}
         onBack={sheet.edit ? undefined : props.onBack}
@@ -1336,6 +1387,7 @@ function GoalSheet({
 function CreateForm({
   type,
   edit,
+  routineId,
   data,
   titleId,
   onBack,
@@ -1345,6 +1397,7 @@ function CreateForm({
 }: {
   type: TargetType
   edit: boolean
+  routineId?: string
   data: PaceData
   titleId: string
   onBack?: () => void
@@ -1352,17 +1405,19 @@ function CreateForm({
   commit: (next: PaceData, save?: boolean) => void
   onClose: () => void
 }) {
-  const [name, setName] = useState(edit ? data.activityName : "")
-  const [interval, setInterval] = useState(String(data.interval))
-  const [mode, setMode] = useState(data.scheduleMode)
+  const current = data.routines.find((routine) => routine.id === routineId)
+  const [name, setName] = useState(edit && current ? current.name : "")
+  const [interval, setInterval] = useState(String(edit && current ? current.every : 30))
+  const [mode, setMode] = useState(current?.mode ?? "fixed")
   const [startAt, setStartAt] = useState("23:00")
   const [endAt, setEndAt] = useState("11:00")
-  const [firstAfter, setFirstAfter] = useState(data.firstAfter)
-  const [weekdays, setWeekdays] = useState<number[]>(data.weekdays)
-  const [grace, setGrace] = useState(String(data.graceMin))
-  const [snoozeFor, setSnoozeFor] = useState(String(data.snoozeMin))
-  const [priority, setPriority] = useState(data.priority)
-  const [excluded, setExcluded] = useState(data.excludedDates.join(", "))
+  const [firstAfter, setFirstAfter] = useState(current?.firstAfter ?? true)
+  const [weekdays, setWeekdays] = useState<number[]>(current?.weekdays ?? [])
+  const [grace, setGrace] = useState(String(current?.graceMin ?? 5))
+  const [snoozeFor, setSnoozeFor] = useState(String(current?.snoozeMin ?? 5))
+  const [priority, setPriority] = useState(current?.priority ?? "normal")
+  const [alert, setAlert] = useState(current?.alert ?? "standard")
+  const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
   const [amount, setAmount] = useState("30000")
   const [period, setPeriod] = useState("Monthly")
   const [goalKind, setGoalKind] = useState<"money" | "count" | "yesno">("money")
@@ -1381,45 +1436,59 @@ function CreateForm({
         notify("Choose a whole number of minutes.")
         return
       }
-      if (edit) {
+      if (edit && current) {
         const start = minutesOf(startAt)
         const end = minutesOf(endAt)
-        const graceMin = Math.max(0, Math.round(Number(grace) || 0))
-        const snoozeMin = Math.max(1, Math.round(Number(snoozeFor) || data.snoozeMin))
         commit({
-          ...rescheduleRoutine({ ...data, scheduleMode: mode }, label, n),
-          windowed: true,
-          windowStart: start,
-          windowEnd: end,
-          firstAfter,
-          weekdays,
-          excludedDates: excluded.split(",").map((day) => day.trim()).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)),
-          graceMin,
-          snoozeMin,
-          priority,
-          countedFrom: Date.now(),
+          ...data,
+          routines: data.routines.map((routine) =>
+            routine.id === current.id
+              ? {
+                  ...routine,
+                  name: label,
+                  every: n,
+                  mode,
+                  windowed: true,
+                  windowStart: start,
+                  windowEnd: end,
+                  firstAfter,
+                  weekdays,
+                  excludedDates: excluded.split(",").map((day) => day.trim()).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)),
+                  graceMin: Math.max(0, Math.round(Number(grace) || 0)),
+                  snoozeMin: Math.max(1, Math.round(Number(snoozeFor) || routine.snoozeMin)),
+                  priority,
+                  alert,
+                  countedFrom: Date.now(),
+                }
+              : routine,
+          ),
         })
         onClose()
-        notify("Changes saved.")
+        notify("Changes saved. Other routines were left as they are.")
         return
       }
-      const extra: Extra = {
+      const routine = makeRoutine({
         id: `r-${Date.now().toString(36)}`,
         name: label,
-        type,
-        info: `${everyLabel(n)} · ${mode === "fixed" ? "Fixed" : "From completion"}`,
-        done: false,
         every: n,
-        dueAt: Date.now() + n * 60_000,
         mode,
+        dueAt: Date.now() + n * 60_000,
+        leadSec: n * 60,
+        windowed: true,
         windowStart: minutesOf(startAt),
         windowEnd: minutesOf(endAt),
         firstAfter,
-        weekdays: [...weekdays],
-      }
-      commit({ ...data, extras: [extra, ...data.extras] })
+        weekdays,
+        excludedDates: excluded.split(",").map((day) => day.trim()).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)),
+        graceMin: Math.max(0, Math.round(Number(grace) || 0)),
+        snoozeMin: Math.max(1, Math.round(Number(snoozeFor) || 5)),
+        priority,
+        alert,
+        countedFrom: Date.now(),
+      })
+      commit({ ...data, routines: [...data.routines, routine] })
       onClose()
-      notify("Target added.")
+      notify("Routine added.")
       return
     }
     if (type === "goal") {
@@ -1571,6 +1640,9 @@ function CreateForm({
                   {level}
                 </button>
               ))}
+              <button type="button" className={cn("chip", alert === "silent" && "chip-on")} onClick={() => setAlert((value) => (value === "silent" ? "standard" : "silent"))}>
+                {alert === "silent" ? "Silent" : "Notify"}
+              </button>
             </div>
           </>
         )}

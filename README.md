@@ -1,34 +1,45 @@
 # Pace
 
-A private day instrument for routines, goals, and projects. The interface stays editorial: warm paper, a serif countdown, and a landscape that follows the clock.
+A private day instrument for routines, goals, and projects. Every recurring activity uses the same scheduler. The interface stays editorial: warm paper, a serif countdown, and a landscape that follows the clock.
 
-## Stack
+## Requirements
 
-TanStack Start, React 19, Tailwind CSS 4, Postgres (Neon when `DATABASE_URL` is set, PGLite otherwise).
+- Node.js 22 or newer
+- npm
 
-## Local development
+No database is required to run locally. Postgres is used only when you set `DATABASE_URL`.
+
+## Install and run
 
 ```bash
 npm install
 npm run dev
 ```
 
-The app listens on port 8080 in this workspace.
+The dev server listens on port 8080 (`npm run dev` is `vite dev --host 0.0.0.0 --port 8080`).
+
+## Checks
 
 ```bash
+npm run typecheck
 npm run build
-npx tsc --noEmit
 node --experimental-strip-types src/lib/schedule.test.ts
+node --experimental-strip-types src/lib/routines.test.ts
 ```
 
-## Data
+`npm run build` also runs `npm run db:migrate`. If `DATABASE_URL` is unset, the migration script skips.
 
-Without a signed-in account, Pace stores everything in this browser under a private localStorage key. It does not write that record into the old shared `pace_state` row.
+## Environment
 
-Signed-in accounts use `pace_private`, one row per user id. See [PRIVACY.md](PRIVACY.md).
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string. Unset means the embedded PGLite database. |
+| `VITE_AUTH_ENABLED` | Set to `false` to force signed-out local mode. Otherwise the platform auth client is used. |
+| `BETTER_AUTH_URL` | Public origin for auth, injected when the app is deployed. |
+| `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` | Injected by the host for Google and other sign-in. Do not commit values. |
 
-Migrations live in `migrations/` and run with `npm run db:migrate` when `DATABASE_URL` is set.
+Personal records stay in this browser unless someone is signed in. A signed-in copy is one row in `pace_private`, keyed by user id. See [PRIVACY.md](PRIVACY.md) and [HANDOVER.md](HANDOVER.md).
 
 ## Android
 
-Not built here. This environment has Java and no Android SDK, so there is no debug APK. A native shell still has to schedule alarms outside the browser. See [FEATURES.md](FEATURES.md).
+This tree has no Android project. Building an APK needs the Android SDK, which is not part of `npm install`.
