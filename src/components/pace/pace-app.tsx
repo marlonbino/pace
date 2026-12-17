@@ -1,3 +1,4 @@
+import {launcher} from "./launcher"
 import {Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
 import {Moon,Sun} from "lucide-react"
 import { Month } from "./month"
@@ -72,7 +73,7 @@ type Sheet =
   | { kind: "briefing" }
 
 function Mark(){
- return <span className="pacebrand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="33" height="33" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#080a0d"/><circle cx="16" cy="18" r="6.25" fill="#fff"/><path d="M0 18H32V25Q32 32 25 32H7Q0 32 0 25Z" fill="#2166e7"/></svg>pace<span>.</span></span>
+ return <span className="pacebrand"><img alt="" width="42" height="42" src={launcher}/> pace<span>.</span></span>
 }
 function ratio(n:number,target:number){return target>0?n<target?Math.min(99.9,Math.round(n*1000/target)/10):Math.round(n*1000/target)/10:0}
 function dueText(at:number){
@@ -142,7 +143,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.5.1",
+    version: import.meta.env.VITE_PACE_VERSION || "0.5.2",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -817,7 +818,7 @@ function You({
       {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.5.1"} · Backup format 3</p>
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.5.2"} · Backup format 3</p>
 
     </div>
   )

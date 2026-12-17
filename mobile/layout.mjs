@@ -12,6 +12,7 @@ try{
  await page.getByText('No reminders yet').waitFor()
  assert.equal(await page.getByText(/Website redesign|Drink water|Monthly savings/).count(),0)
  await page.context().setOffline(true)
+ assert.equal(await page.locator(".pacebrand img").evaluate(img=>img.naturalWidth),192)
  await click('New target')
  await page.getByText("Recurring",{exact:true}).click()
  await page.getByPlaceholder("Target name").fill("Midday walk")

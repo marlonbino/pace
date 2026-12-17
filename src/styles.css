@@ -637,3 +637,6 @@ textarea.field {
 .device .mast button:last-child{overflow:hidden}
 .device .pacebrand svg{flex:none}
 .stage:has([data-theme=dark]){background:#0b0d11}
+
+.pacebrand img{width:42px;height:42px;margin:-4px 5px -4px -4px;flex:none}
+@media(max-width:360px){.pacebrand img{width:37px;height:37px;margin-right:3px}}
