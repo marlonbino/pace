@@ -90,4 +90,38 @@ try{
  await page.locator(".clock").waitFor()
  assert.ok(await page.locator(".device").evaluate(el=>el.scrollWidth<=el.clientWidth))
  console.log("Reduced motion, narrow screen and desktop passed")
+ const phone=await browser.newPage({viewport:{width:390,height:780},isMobile:true,hasTouch:true,timezoneId:'Africa/Nairobi'})
+ phone.setDefaultTimeout(8500)
+ await phone.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
+ await phone.locator(".mast").waitFor()
+ const local=await page.evaluate(()=>Object.entries(localStorage).filter(([k,v])=>v.includes('"routines"')&&!k.includes("account")))
+ assert.ok(local.length)
+ await phone.evaluate(entries=>{for(const [key,value] of entries){
+  const d=JSON.parse(value)
+  if(!d.routines?.length)continue
+  d.routines=Array.from({length:12},(_,i)=>({...d.routines[0],name:"Test "+i,id:"phone-"+i}))
+  localStorage.setItem(key,JSON.stringify(d))
+ }},local)
+ await phone.reload({waitUntil:"domcontentloaded"})
+ await phone.getByRole("button",{name:"Targets",exact:true}).tap()
+ const client=await phone.context().newCDPSession(phone)
+ async function gesture(x,y,dx,dy){
+   for(let k=0;k<=15;k++){
+     await client.send("Input.dispatchTouchEvent",{type:k===0?"touchStart":"touchMove",touchPoints:[{x:x+k*dx/15,y:y+k*dy/15}]})
+     await wait(17)
+   }
+   await client.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})
+   await wait(540)
+ }
+ const row=phone.locator(".rowOpen").nth(4)
+ await row.waitFor()
+ const rect=await row.boundingBox()
+ await gesture(rect.x+100,rect.y+30,5,-227)
+ assert.ok(await phone.locator(".scroller").evaluate(el=>el.scrollTop>50))
+ assert.equal(await phone.locator(".rowMore[aria-expanded=true]").count(),0)
+ const nextRect=await row.boundingBox()
+ await gesture(nextRect.x+nextRect.width-9,nextRect.y+36,-147,3)
+ await phone.getByRole("button",{name:"Edit",exact:true}).tap()
+ await phone.getByText("Save changes",{exact:true}).waitFor()
+ console.log("Touch scrolling, horizontal swipe and edit passed")
 }finally{await browser.close()}
