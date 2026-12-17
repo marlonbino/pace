@@ -59,8 +59,18 @@ jobs:
           mkdir ../dist-apk
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../dist-apk/unsigned.apk
           cd ../dist-apk
-          unzip -l unsigned.apk | grep 'pace_chime.wav'
-          unzip -l unsigned.apk | grep 'ic_launcher.png'
+          unzip -tq unsigned.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          "$aapt" dump resources unsigned.apk > resources.txt
+          grep -F 'raw/pace_chime' resources.txt
+          grep -F 'mipmap/ic_launcher' resources.txt
+          python3 - <<'PY'
+          import hashlib, zipfile, pathlib
+          apk=zipfile.ZipFile("unsigned.apk")
+          wav=pathlib.Path("../android/app/src/main/res/raw/pace_chime.wav").read_bytes()
+          assert any(item.file_size==len(wav) and apk.read(item)==wav for item in apk.infolist())
+          print('Bundled chime matches source')
+          PY
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.beta4'"
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='0.5.2-beta.$GITHUB_RUN_NUMBER'"
       - uses: actions/upload-artifact@v4
