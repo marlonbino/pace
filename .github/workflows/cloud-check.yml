@@ -1,0 +1,17 @@
+name: Pace cloud integration
+on:
+  push:
+    paths: ['.github/workflows/cloud-check.yml', 'scripts/cloud-check.mjs']
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node scripts/cloud-check.mjs

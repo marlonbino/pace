@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "./components";
+@source "./routes";
 
 @theme inline {
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
