@@ -35,6 +35,12 @@ export type Extra = {
   windowEnd?: number
   firstAfter?: boolean
   weekdays?: number[]
+  transactions?: MoneyEntry[]
+  periodKey?:string
+  startDate?:string
+  endDate?:string
+  anchorDay?:number
+  closed?:{end:string;amount:number;target:number}[]
   goalKind?: "money" | "count" | "yesno"
 }
 
@@ -342,7 +348,8 @@ export function promiseList(d: PaceData, now = Date.now()): PacePromise[] {
       dueAt: extra.dueAt ?? now,
     })
   }
-  return items.sort((a, b) => a.seconds - b.seconds || a.name.localeCompare(b.name))
+  const paused=new Set(d.routines.filter(r=>r.paused||r.pausedUntil>now).map(r=>r.id))
+  return items.sort((a, b) => Number(paused.has(a.id))-Number(paused.has(b.id))||a.seconds - b.seconds || a.name.localeCompare(b.name))
 }
 
 function eventId(now: number) {
@@ -616,7 +623,8 @@ export function tick(d: PaceData, nowMs = Date.now()): PaceData {
     const moved=!!d.scheduleZone
     d={...d,scheduleZone:zone,routines:d.routines.map(r=>r.windowed && moved ? {...r,countedFrom:nowMs,dueAt:firstSlot(r,nowMs,zone),snoozedSlot:0,snoozedUntil:0}:r)}
   }
-  const rolled = rollSavings(d, nowMs)
+  const extras=d.extras.map(e=>rollGoal(e,nowMs))
+  const rolled = rollSavings({...d,extras}, nowMs)
   const result = reconcileAll(rolled.routines, rolled.events, nowMs, zoneName(rolled.timeZone))
   return withClock({ ...rolled, routines: result.routines, events: result.events as PaceData["events"] }, nowMs)
 }
@@ -866,4 +874,33 @@ export function applySnapshot(base: PaceData, snap: PaceSnapshot): PaceData {
     ...snap,
     live: true,
   })
+}
+
+export function dateInput(date=new Date()){
+ return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-")
+}
+export function rollGoal(e:Extra,nowMs:number){
+ if(e.type!=="goal"||e.goalKind!=="money"||!e.endDate||!e.startDate)return e
+ const today=dateInput(new Date(nowMs))
+ if(today<=e.endDate||e.info.endsWith("Once"))return e
+ let end=e.endDate, start=e.startDate, amount=e.amount??0
+ const anchor=e.anchorDay||Number(end.slice(-2))
+ const closed=[...(e.closed??[])]
+ while(end<today){
+   const d=new Date(end+"T12:00:00")
+   if(!Number.isFinite(+d))return e
+   closed.push({end,amount,target:e.target??0})
+   amount=0
+   start=dateInput(new Date(d.getFullYear(),d.getMonth(),d.getDate()+1))
+   if(e.info.endsWith("Weekly"))d.setDate(d.getDate()+7)
+   else{
+    d.setDate(1)
+    d.setMonth(d.getMonth()+(e.info.endsWith("Yearly")?12:1))
+    d.setDate(Math.min(anchor,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()))
+   }
+   const next=dateInput(d)
+   if(next<=end)return e
+   end=next
+ }
+ return {...e,closed:closed.slice(-36),amount,done:false,startDate:start,endDate:end,anchorDay:anchor}
 }

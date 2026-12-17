@@ -1,4 +1,4 @@
-const name='pace-shell-0.3.1-1'
+const name='pace-shell-0.4.0-1'
 const staticFile=url=>url.origin===location.origin&&/^\/(assets|_build|fonts)\/.*\.(css|js|woff2?|svg|webp|png)$/.test(url.pathname)
 self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{

@@ -1,7 +1,7 @@
 import { Month } from "./month"
 import * as Dialog from "@radix-ui/react-dialog"
 import {
-  Bell,
+  Bell, CalendarDays, Flame, Pencil, Repeat2, Trash2,
   BookOpen,
   ChartColumn,
   Check,
@@ -25,7 +25,7 @@ import { usePace } from "@/components/pace/use-pace"
 import { AccountPanel,activeAccount,useCloud } from "./cloud"
 
 import {
-  applyRecovery,
+  applyRecovery,dateInput,
   armPace,
   clockTime,
   consistency,
@@ -69,13 +69,27 @@ type Sheet =
   | { kind: "agenda" }
   | { kind: "briefing" }
 
-function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 24 24" aria-hidden>
-      <path d="M3 17 10 5h5L8 17z" fill="currentColor" />
-      <path d="M10 19 17 7h4l-7 12z" fill="currentColor" opacity="0.45" />
-    </svg>
-  )
+function Mark(){
+ return <span className="pacebrand"><svg width="33" height="33" viewBox="0 0 34 34" aria-hidden><rect width="34" height="34" rx="10" fill="#322852"/><path d="M6 17q5-8 11-1t11-2" fill="none" stroke="#e5f7ad" strokeWidth="2" strokeLinecap="round"/><path d="M6 22q5-8 11-1t11-2" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round"/></svg>pace<span>.</span></span>
+}
+function ratio(n:number,target:number){return target>0?n<target?Math.min(99.9,Math.round(n*1000/target)/10):Math.round(n*1000/target)/10:0}
+function dueText(at:number){
+ const date=new Date(at)
+ return date.toLocaleString(undefined,{...(date.toDateString()===new Date().toDateString()?{}:{day:"numeric",month:"short"}),hour:"numeric",minute:"2-digit"})
+}
+function goalTime(e:Extra){
+ if(!e.endDate||!e.startDate)return "Set dates in Edit target"
+ const today=dateInput()
+ if(today<e.startDate)return "Starts "+e.startDate
+ if((e.amount??0)>=(e.target??Infinity))return "Goal reached"
+ const left=Math.round((Date.parse(e.endDate)-Date.parse(today))/86400000)
+ return left<0?"Not met":left===0?"Ends today":left+" day"+(left===1?"":"s")+" left"
+}
+function goalMeta(e:Extra){
+ if(e.type==="once")return e.done?"Completed":dueText(e.dueAt!)
+ if(e.list)return e.list.filter(t=>t.done).length+" of "+e.list.length+" milestones"
+ if(e.goalKind==="money")return money(e.amount??0)+" of "+money(e.target??0)+" · "+goalTime(e)
+ return e.info
 }
 
 function Meter({ value }: { value: number }) {
@@ -91,8 +105,8 @@ function Clock({ seconds, compact }: { seconds: number; compact?: boolean }) {
   const p = parts(seconds)
   return (
     <p className={cn("display clock", compact && "clock-compact")} aria-label={`${p.h} hours ${p.m} minutes ${p.s} seconds`}>
-      <span>{p.h}</span>
-      <span data-colon>:</span>
+      {seconds>=3600&&<><span>{p.h}</span><span data-colon>:</span></>}
+
       <span>{p.m}</span>
       <span data-colon>:</span>
       <span data-sec>{p.s}</span>
@@ -126,7 +140,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.3.1",
+    version: import.meta.env.VITE_PACE_VERSION || "0.4.0",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -176,18 +190,13 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
   ].filter((part) => part.n > 0)
   const sum = pieces.reduce((total, part) => total + part.n, 0) || 1
   return (
-    <button type="button" className="mt-6 w-full text-left" onClick={onOpen}>
-      <span className="block text-sm font-medium">Today's rhythm</span>
-      <span className="mt-1 block text-sm text-muted-foreground">
-        {kept} kept{missed ? ` · ${missed} missed` : ""}{skipped ? ` · ${skipped} skipped` : ""} · {exact == null ? "nothing resolved" : `${Number.isInteger(exact) ? exact : exact.toFixed(1)}% of what's resolved`}
-      </span>
-      <span className="segment" aria-hidden>
-        {pieces.map((part) => (
-          <i key={part.k} data-k={part.k} style={{ width: `${(part.n / sum) * 100}%` }} />
-        ))}
-      </span>
+    <button type="button" className="tile beats" onClick={onOpen}>
+      <span className="line"><strong>Today’s rhythm</strong><span className="linkish">View insights</span></span>
+      <span className="segment" aria-hidden>{pieces.map(part=><i key={part.k} data-k={part.k} style={{width:part.n/sum*100+"%"}}/>)}</span>
+      <span className="line mt-3 text-xs"><span>{kept} kept · {skipped} skipped · {missed} missed</span><b>{exact==null?"":Number(exact.toFixed(1))+"% complete"}</b></span>
     </button>
   )
+
 }
 
 export function PaceApp() {
@@ -290,7 +299,9 @@ export function PaceApp() {
     if(!current)return
     const routine = data.routines.find((item) => item.id === current.id)
     if (routine?.paused) {
-      pace.commit(pauseRoutine(data, Date.now(), current.id))
+      const now=Date.now()
+      const dueAt=routine.windowed?firstSlot(routine,now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+routine.pausedRemainingMs
+      pace.commit({...data,routines:data.routines.map(r=>r.id===current.id?{...r,paused:false,countedFrom:now,dueAt}:r)})
       notify("Resumed.")
       return
     }
@@ -299,7 +310,7 @@ export function PaceApp() {
     const following = promiseList(next)[0]
     pace.commit(next)
     close()
-    notify(`${current.name} completed. Next is ${following.name}.`)
+    notify(following?`${current.name} completed. Next is ${following.name}.`:"Completed.")
   }
 
   function snooze(id?: string) {
@@ -332,8 +343,9 @@ export function PaceApp() {
         now={now}
         dateLabel={dateLabel}
         onDone={finishActive}
+        onMore={()=>{const item=promiseList(data)[0];if(item)setSheet({kind:data.routines.some(r=>r.id===item.id)?"routine":"extra",id:item.id})}}
+        onTargets={()=>setTab("targets")} onProfile={()=>setTab("you")} onNew={()=>setSheet({kind:"choose"})}
         onSnooze={() => snooze()}
-        onMore={() => setSheet({ kind: "options" })}
         onRoutine={(id) => setSheet({ kind: "routine", id })}
         onProject={() => setSheet({ kind: "project" })}
         onGoal={() => setSheet({ kind: "goal" })}
@@ -374,13 +386,10 @@ export function PaceApp() {
   return (
     <div className="stage">
       <div className="device" data-theme={look} ref={setNode}>
-        <section className="sky">
-          <div className="sky-hit" aria-hidden="true"><Landscape minutes={now ?? data.preview} /></div>
-
-        </section>
 
         <div className="paper">
-          <div className="scroller">{page}</div>
+          <div key={tab} className="scroller">{page}</div>
+
           <nav className="nav" aria-label="Primary">
             <NavButton tab="today" current={tab} onSelect={setTab} icon={<House strokeWidth={1.75} className="size-5" />} label="Today" />
             <NavButton tab="targets" current={tab} onSelect={setTab} icon={<Target strokeWidth={1.75} className="size-5" />} label="Targets" />
@@ -402,7 +411,10 @@ export function PaceApp() {
             onSnooze={snooze}
             onSkip={skipActive}
             onPause={togglePause}
-            onEdit={() => setSheet({ kind: "create", type: "repeat", edit: true, id: sheet?.kind==="routine"?sheet.id:promiseList(data)[0]?.id })}
+            onEdit={() => {
+              const id=sheet?.kind==="routine"||sheet?.kind==="extra"?sheet.id:promiseList(data)[0]?.id
+              setSheet({kind:"create",type:data.extras.find(e=>e.id===id)?.type??"repeat",edit:true,id})
+            }}
             onChoose={(type) => setSheet({ kind: "create", type })}
             onBack={() => setSheet({ kind: "choose" })}
             notify={notify}
@@ -474,7 +486,7 @@ function Today({
   onExtra,
   onRhythm,
   onAgenda,
-  onBriefing,
+  onBriefing,onTargets,onProfile,onNew,
 }: {
   data: PaceData
   now: number | null
@@ -488,75 +500,58 @@ function Today({
   onExtra: (id: string) => void
   onRhythm: () => void
   onAgenda: () => void
-  onBriefing: () => void
+  onBriefing:()=>void
+  onTargets:()=>void
+  onProfile:()=>void
+  onNew:()=>void
 }) {
   const list = promiseList(data)
   const hero = list[0] ?? { id: "", name: "Nothing waiting", every: 30, seconds: 0, dueAt: 0 }
   const rest = list.slice(1)
   const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
-  const due = !hero.id
-    ? "Add a routine when you want one."
-    : heroRoutine?.paused
-      ? "Paused"
-      : hero.seconds === 0
-        ? "Due now"
-        : now == null
-          ? everyLabel(hero.every)
-          : `${everyLabel(hero.every)} · due ${new Date(Date.now()+hero.seconds*1000).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",hour12:data.hour12})}`
+  const due=heroRoutine?.paused?"Paused":hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
+
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
-  const goalPct = Math.min(100, Math.round((data.saving / data.savingTarget) * 100))
+  const goalPct=ratio(data.saving,data.savingTarget)
   const resume = !!heroRoutine?.paused
-
+  const days=weekBars(data.events,Date.now(),data.timeZone,365).reverse()
+  const streak=days.slice(days[0]?.v?0:1).findIndex(d=>!d.v)
+  const targets=data.extras.filter(e=>e.type!=="once")
   return (
-    <div className="px-6 pt-4 pb-6">
-      <div className="flex items-baseline justify-between gap-3">
-        <h1 className="text-xl font-medium tracking-tight">
-          {now == null ? "Hello" : greetingFor(now)}, {data.displayName}
-        </h1>
-        <button type="button" className="shrink-0 text-sm font-medium text-muted-foreground" onClick={onRhythm}>
-          {data.doneCount} kept
-        </button>
-      </div>
-      <p className="mt-0.5 text-sm text-muted-foreground">
-        {dateLabel || "Today"}
-        <button type="button" className="ml-3 font-medium text-foreground" onClick={onAgenda}>
-          Calendar
-        </button>
-        <button type="button" className="ml-3 font-medium text-foreground" onClick={onBriefing}>
-          Briefing
-        </button>
-      </p>
-
-{hero.id && <div className="mt-4">
-        <h2 className="truncate text-base font-medium">{hero.name}</h2>
-        <Clock seconds={hero.seconds} compact />
-        <p className="mt-1 text-sm text-muted-foreground">{due}</p>
-        <div className="mt-3 flex gap-2">
-          <Button className="flex-1" onClick={onDone}>
-            {resume ? <Play className="size-4 translate-x-px" strokeWidth={1.75} /> : <Check className="size-4" strokeWidth={2} />}
-            {resume ? "Resume" : "Mark done"}
-          </Button>
-          <Button variant="secondary" onClick={onSnooze}>
-            Snooze
-          </Button>
-          <Button variant="secondary" aria-label="Snooze, pause, or edit" onClick={onMore}>
-            <Ellipsis className="size-4" strokeWidth={1.75} />
-          </Button>
-        </div>
-      </div>}
-      {!hero.id&&<div className="my-6 rounded-2xl border border-border p-5"><h2 className="display text-2xl">No reminders yet</h2><p className="mt-2 text-sm text-muted-foreground">Tap + to set up a routine, goal or project.</p></div>}
-      <RhythmStrip data={data} onOpen={onRhythm} />
+    <div className="home">
+      <header className="line mast"><Mark/><div className="flex gap-2">
+        <button aria-label="Briefing" onClick={onBriefing}><Bell size={19}/></button>
+        <button aria-label="Profile" onClick={onProfile}>{data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
+      </div></header>
+      <div className="line dateline"><button aria-label="Calendar" onClick={onAgenda}><CalendarDays size={15}/>{dateLabel||"Today"}</button>
+      {streak>0&&<button className="streak" onClick={onRhythm}><Flame size={15}/>{streak}-day streak</button>}</div>
+      <h1>{now===null?"Hello":greetingFor(now).replace("Good ","").replace(/^./,s=>s.toUpperCase())}{data.displayName!=="there"?", "+data.displayName:""}<span>.</span></h1>
+      <section className="moment">
+        <div className="art"><Landscape minutes={now??data.preview}/></div>
+        <div className="line"><span className="eyebrow"><i/>{!hero.id?"Your pace":resume?"Paused":hero.seconds===0?"Due now":"Next reminder"}</span>
+        {hero.id&&<button className="editpill" onClick={onMore}><Pencil size={14}/> Manage</button>}</div>
+        {hero.id?<><button className="heroTitle" onClick={onMore}>{hero.name}</button>
+        <Clock seconds={hero.seconds} compact/>
+        <p className="subdue"><Repeat2 size={16}/>{due}</p>
+        <div className="heroActions">
+          <button onClick={onDone}>{resume?<Play size={16}/>:<Check size={17}/>}{resume?"Resume":"Mark done"}</button>
+          {!resume&&<button onClick={onSnooze}><ClockIcon size={16}/>Snooze</button>}
+          <button aria-label="More reminder actions" onClick={onMore}><Ellipsis size={18}/></button>
+        </div></>:<><h2 className="heroTitle">No reminders yet</h2><p className="text-sm">What would you like to remember?</p>
+          <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create a target</button></div></>}
+      </section>
+      <RhythmStrip data={data} onOpen={onRhythm}/>
 
 {rest.length>0 && <section className="mt-6">
-        <h2 className="text-sm font-medium">Next</h2>
-        <div className="mt-1">
+<div className="line sectionTitle"><h2>Coming up</h2><button className="linkish" onClick={onTargets}>All targets</button></div><div className="tile grouped">
+
           {rest.map((item) => (
             <ScheduleRow
               key={item.id}
-              time={now == null ? "" : clockTime(now + item.seconds / 60, data.hour12)}
+              time={dueText(Date.now()+item.seconds*1000)}
               title={item.name}
-              meta={everyLabel(item.every)}
+              meta={data.routines.find(r=>r.id===item.id)?.paused?"Paused":heroRoutine?.id===item.id||data.routines.some(r=>r.id===item.id)?everyLabel(item.every):"One time"}
               remain={countdownLabel(item.seconds)}
               onClick={() => (data.routines.some((routine) => routine.id === item.id) ? onRoutine(item.id) : onExtra(item.id))}
             />
@@ -564,9 +559,9 @@ function Today({
         </div>
       </section>}
 
-{(data.tasks.length>0||data.savingName||data.extras.length>0) && <section className="mt-6">
-        <h2 className="text-sm font-medium">Underway</h2>
-        <div className="mt-1">
+{(data.tasks.length>0||data.savingName||targets.length>0)&&<section>
+<div className="line sectionTitle"><h2>In progress</h2><button className="linkish" onClick={onTargets}>All targets</button></div><div className="tile grouped">
+
           {data.tasks.length > 0 && (
             <ProgressRow
               title={data.projectName}
@@ -581,12 +576,13 @@ function Today({
             value={goalPct}
             onClick={onGoal}
           />}
-          {data.extras.map((extra) => (
+          {targets.map(extra=>(
             <ProgressRow
               key={extra.id}
               title={extra.name}
-              meta={extra.info}
-              value={extra.list ? listPct(extra.list) : extra.done ? 100 : 0}
+              meta={goalMeta(extra)}
+              value={extra.list?listPct(extra.list):extra.goalKind==="money"?ratio(extra.amount??0,extra.target??0):extra.done?100:0}
+
               onClick={() => onExtra(extra.id)}
             />
           ))}
@@ -610,13 +606,14 @@ function ScheduleRow({
   onClick: () => void
 }) {
   return (
-    <button type="button" className="row-line" onClick={onClick}>
-      <span className="text-sm tabular-nums text-muted-foreground">{time}</span>
+    <button type="button" className="upcoming" onClick={onClick}>
+      <span className="itemIcon">{/drink|water/i.test(title)?<Droplets size={18}/>: /read|book/i.test(title)?<BookOpen size={18}/>:<ClockIcon size={18}/>}</span>
+
       <span className="min-w-0">
         <span className="block font-medium">{title}</span>
         <span className="mt-0.5 block text-sm text-muted-foreground">{meta}</span>
       </span>
-      <span className="text-sm font-medium tabular-nums">{remain}</span>
+      <span className="text-xs font-medium tabular-nums">{time}</span>
     </button>
   )
 }
@@ -636,7 +633,7 @@ function ProgressRow({
     <button type="button" className="block w-full border-t border-border py-3 text-left first:border-t-0" onClick={onClick}>
       <span className="flex items-baseline justify-between gap-3">
         <span className="font-medium">{title}</span>
-        <span className="text-sm tabular-nums text-muted-foreground">{Math.round(value)}%</span>
+        <span className="text-sm tabular-nums text-muted-foreground">{value}%</span>
       </span>
       <span className="mt-1 block text-sm text-muted-foreground">{meta}</span>
       <Meter value={value} />
@@ -688,7 +685,7 @@ function Targets({
               key={routine.id}
               icon={<ClockIcon className="size-4" strokeWidth={1.75} />}
               title={routine.name}
-              meta={everyLabel(routine.every)}
+              meta={routine.paused?"Paused":everyLabel(routine.every)}
               onClick={() => onRoutine(routine.id)}
             />
           ))}
@@ -699,7 +696,7 @@ function Targets({
             key={extra.id}
             icon={extra.type === "project" ? <Folder className="size-4" strokeWidth={1.75} /> : extra.type === "goal" ? <Target className="size-4" strokeWidth={1.75} /> : <ClockIcon className="size-4" strokeWidth={1.75} />}
             title={extra.name}
-            meta={extra.info}
+            meta={goalMeta(extra)}
             onClick={() => onExtra(extra.id)}
           />
         ))}
@@ -711,12 +708,12 @@ function Targets({
 function TargetRow({ icon, title, meta, onClick }: { icon: ReactNode; title: string; meta: string; onClick: () => void }) {
   return (
     <button type="button" className="flex w-full items-center gap-3 border-t border-border py-4 text-left first:border-t-0" onClick={onClick}>
-      <span className="text-muted-foreground">{icon}</span>
+      <span className="itemIcon">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{title}</span>
         <span className="mt-0.5 block truncate text-sm text-muted-foreground">{meta}</span>
       </span>
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+      <span className="linkish">Manage</span>
     </button>
   )
 }
@@ -811,15 +808,13 @@ function You({
 
       <h2 className="mt-8 text-base font-medium">Quiet hours</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        {data.quietStart === data.quietEnd ? "Off. Reminders can arrive at any hour." : "Ordinary reminders wait during these hours."}
+        {data.quietStart === data.quietEnd ? "Off. Reminders can arrive at any hour." : "Only high priority alerts sound during these hours."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className={cn("chip", data.quietStart === data.quietEnd && "chip-on")} onClick={() => commit({ ...data, quietStart: 0, quietEnd: 0 })}>
           Off
         </button>
-        <button type="button" className={cn("chip", data.quietStart === 22 * 60 && data.quietEnd === 7 * 60 && "chip-on")} onClick={() => commit({ ...data, quietStart: 22 * 60, quietEnd: 7 * 60 })}>
-          10 PM – 7 AM
-        </button>
+        {(["quietStart","quietEnd"] as const).map(k=><label className="min-w-0 flex-1 text-sm" key={k}>{k==="quietStart"?"From":"Until"}<input type="time" className="field" value={String(Math.floor(data[k]/60)).padStart(2,"0")+":"+String(data[k]%60).padStart(2,"0")} onChange={e=>{if(e.target.value)commit({...data,[k]:minutesOf(e.target.value)})}}/></label>)}
       </div>
       <h2 className="mt-8 text-base font-medium">This device</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
@@ -865,8 +860,7 @@ function You({
       {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.3.1"} · Backup format 3</p>
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.4.0"} · Backup format 3</p>
 
     </div>
   )
@@ -1056,8 +1050,18 @@ function SheetBody(props: {
     return (
       <SheetFrame titleId={props.titleId} title={routine.name} description={everyLabel(routine.every)}>
         <p className="display text-5xl">{countdownLabel(item?.seconds ?? 0)}</p>
-        <div className="mt-6 flex flex-col gap-2">
-          <Button variant="secondary" className="w-full" onClick={props.onEdit}>Edit activity</Button>
+        <div className="mt-5 grid gap-2">
+          <Button variant="secondary" onClick={props.onEdit}><Pencil size={16}/> Edit reminder</Button>
+          <Button variant="secondary" onClick={()=>{
+            const now=Date.now(),paused=routine.paused||routine.pausedUntil>now
+            const r={...routine,paused:!paused,pausedUntil:0,pauseFrom:0,pausedRemainingMs:Math.max(0,routine.dueAt-now),snoozedUntil:0,snoozedSlot:0}
+            if(paused){r.countedFrom=now;r.dueAt=r.windowed?firstSlot(r,now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+(routine.pausedRemainingMs||routine.every*60000)}
+            props.commit({...data,routines:data.routines.map(a=>a.id===r.id?r:a)});props.onClose()
+          }}>{routine.paused||routine.pausedUntil>Date.now()?"Resume reminder":"Pause reminder"}</Button>
+          {!routine.paused&&routine.pausedUntil<=Date.now()&&<>
+          <Button variant="secondary" onClick={()=>{props.commit(pauseFor(data,259200000,Date.now(),routine.id));props.onClose()}}>Pause 3 days</Button>
+          <Button variant="secondary" onClick={()=>{props.commit(skipPromise(data,routine.id));props.onClose()}}>Skip this reminder</Button>
+
           <Button
             className="w-full"
             onClick={() => {
@@ -1072,17 +1076,13 @@ function SheetBody(props: {
           <Button variant="secondary" className="w-full" onClick={() => props.onSnooze(routine.id)}>
             Snooze {routine.snoozeMin} min
           </Button>
-          <Button
-            variant="ghost"
-            className="w-full text-muted-foreground"
-            onClick={() => {
-              props.commit(removeRoutine(data, routine.id))
-              props.onClose()
-              props.notify("Removed. The others are unchanged.")
-            }}
-          >
-            Remove
-          </Button>
+          </>}
+          <Button variant="secondary" onClick={()=>{
+            const copy={...routine,id:crypto.randomUUID(),name:routine.name+" copy",countedFrom:Date.now(),snoozedSlot:0,snoozedUntil:0}
+            props.commit({...data,routines:[...data.routines,copy]});props.onClose();props.notify("Copy added.")
+          }}>Duplicate</Button>
+          <DeleteTarget name={routine.name} remove={()=>{props.commit(removeRoutine(data,routine.id));props.onClose();props.notify("Reminder deleted.")}}/>
+
         </div>
       </SheetFrame>
     )
@@ -1092,6 +1092,7 @@ function SheetBody(props: {
     return (
       <SheetFrame titleId={props.titleId} title={data.projectName} description={`${done} of ${data.tasks.length} milestones`}>
         <p className="mt-3 text-sm text-pretty text-muted-foreground">{projectPlan(data)}</p>
+        <LegacyTools data={data} commit={props.commit} close={props.onClose}/>
         {data.tasks.some((task) => !task.done) && (
           <Button
             variant="secondary"
@@ -1134,6 +1135,7 @@ function SheetBody(props: {
       <SheetFrame titleId={props.titleId} title="New target" description="Choose what you want to track.">
         <Choice title="Recurring" meta="A reminder on a rhythm." onClick={() => props.onChoose("repeat")} />
         <Choice title="Goal" meta="A number to reach." onClick={() => props.onChoose("goal")} />
+        <Choice title="Project" meta="Milestones and deadlines" onClick={()=>props.onChoose("project")}/>
         <Choice title="One time" meta="A single reminder, not a rhythm." onClick={() => props.onChoose("once")} />
       </SheetFrame>
     )
@@ -1157,7 +1159,7 @@ function SheetBody(props: {
   if (sheet.kind === "extra") {
     const extra = data.extras.find((item) => item.id === sheet.id)
     if (!extra) return null
-    return <ExtraSheet extra={extra} data={data} titleId={props.titleId} commit={props.commit} notify={props.notify} onClose={props.onClose} />
+    return <ExtraSheet key={extra.id} onEdit={props.onEdit} extra={extra} data={data} titleId={props.titleId} commit={props.commit} notify={props.notify} onClose={props.onClose} />
   }
   return (
     <SheetFrame titleId={props.titleId} title={hero.name} description="This one is due.">
@@ -1203,16 +1205,10 @@ function GoalSheet({
   notify: (message: string) => void
   onClose: () => void
 }) {
-  const [amount, setAmount] = useState("")
-  const pct = data.savingTarget > 0 ? (data.saving / data.savingTarget) * 100 : 0
   return (
-    <SheetFrame titleId={titleId} title={data.savingName} description="Adding an amount is not the same as replacing the total.">
-      <p className="display text-4xl">{money(data.saving)}</p>
-      <p className="mt-2 text-sm text-muted-foreground">
-        of {money(data.savingTarget)} · {Math.round(pct)}%
-        {data.saving < data.savingTarget ? ` · ${money(data.savingTarget - data.saving)} remaining` : ""}
-      </p>
-      <Meter value={pct} />
+    <SheetFrame titleId={titleId} title={data.savingName} description="Monthly savings">
+      <Ledger balance={data.saving} target={data.savingTarget} history={data.savingsLog} update={(saving,savingsLog)=>commit({...data,saving,savingsLog})}/>
+
       {data.goalPeriods.length > 0 && (
         <div className="mt-4">
           {data.goalPeriods.map((row) => (
@@ -1225,53 +1221,8 @@ function GoalSheet({
       <button type="button" className={cn("chip mt-4", data.carrySavings && "chip-on")} onClick={() => commit({ ...data, carrySavings: !data.carrySavings })}>
         {data.carrySavings ? "Carry extra into the next month" : "Each month stands alone"}
       </button>
-      <label className="mt-6 block">
-        <span className="mb-2 block text-sm font-medium">Add an amount</span>
-        <input className="field" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
-      </label>
-      <div className="mt-4 flex flex-col gap-2">
-        <Button
-          className="w-full"
-          onClick={() => {
-            const n = Number(amount)
-            if (!Number.isFinite(n) || n <= 0) {
-              notify("Enter an amount to add.")
-              return
-            }
-            const saving = data.saving + n
-            commit({
-              ...data,
-              saving,
-              savingsLog: [{ id: `m-${Date.now().toString(36)}`, delta: n, total: saving, at: Date.now() }, ...data.savingsLog].slice(0, 200),
-            })
-            setAmount("")
-            if (saving >= data.savingTarget) notify("Goal attained.")
-            else notify(`${money(n)} added.`)
-          }}
-        >
-          Add progress
-        </Button>
-        <Button
-          className="w-full"
-          onClick={() => {
-            commit({ ...data, saving: Math.max(data.saving, data.savingTarget) })
-            onClose()
-            notify("Target reached.")
-          }}
-        >
-          Attained
-        </Button>
-        <Button
-          variant="destructive"
-          className="w-full"
-          onClick={() => {
-            onClose()
-            notify("Noted. Still in progress.")
-          }}
-        >
-          Not yet
-        </Button>
-      </div>
+      <LegacyTools data={data} commit={commit} close={onClose} goal/>
+
     </SheetFrame>
   )
 }
@@ -1298,7 +1249,13 @@ function CreateForm({
   onClose: () => void
 }) {
   const current = data.routines.find((routine) => routine.id === routineId)
-  const [name, setName] = useState(edit && current ? current.name : "")
+  const existing=data.extras.find(e=>e.id===routineId)
+  const [name,setName]=useState(current?.name??existing?.name??"")
+  const [when,setWhen]=useState(()=>{const d=new Date(existing?.dueAt??Date.now()+3600000);return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)})
+  function saveExtra(e:Extra){
+    commit({...data,extras:existing?data.extras.map(t=>t.id===existing.id?{...e,id:t.id}:t):[e,...data.extras]})
+    onClose();notify(existing?"Changes saved.":"Target added.")
+  }
   const [interval, setInterval] = useState(String(edit && current ? current.every : 30))
   const [mode, setMode] = useState(current?.mode ?? "fixed")
   const timeField=(m:number)=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")
@@ -1314,11 +1271,13 @@ function CreateForm({
   const [priority, setPriority] = useState(current?.priority ?? "normal")
   const [alert, setAlert] = useState(current?.alert ?? "standard")
   const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
-  const [amount, setAmount] = useState("")
-  const [period, setPeriod] = useState("Monthly")
-  const [goalKind, setGoalKind] = useState<"money" | "count" | "yesno">("money")
-  const [days, setDays] = useState("5")
-  const [milestones, setMilestones] = useState("")
+  const [amount,setAmount]=useState(String(existing?.target??""))
+  const [period,setPeriod]=useState(existing?.info.split(" · ").at(-1)??"Monthly")
+  const [start,setStart]=useState(existing?.startDate??"")
+  const [end,setEnd]=useState(existing?.endDate??"")
+  const [goalKind,setGoalKind]=useState<"money"|"count"|"yesno">(existing?.goalKind??"money")
+  const [days,setDays]=useState(existing?.info.match(/(\d+) days/)?.[1]??"5")
+  const [milestones,setMilestones]=useState(existing?.list?.map(t=>t.name).join("\n")??"")
 
   function save() {
     const label = name.trim()
@@ -1353,7 +1312,9 @@ function CreateForm({
         alert,
         countedFrom: Date.now(),
       })
-      routine.dueAt=firstSlot(routine,Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone)
+      const timing=(r:typeof routine)=>JSON.stringify([r.every,r.mode,r.windowStart,r.windowEnd,r.firstAfter,r.weekdays,r.monthDay,r.excludedDates])
+      if(current&&timing(current)===timing(routine))Object.assign(routine,{dueAt:current.dueAt,countedFrom:current.countedFrom,snoozedSlot:current.snoozedSlot,snoozedUntil:current.snoozedUntil,windowed:current.windowed})
+      else routine.dueAt=firstSlot(routine,Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone)
       if(!routine.dueAt)return notify("No reminders fit. Check your interval and excluded dates.")
       commit({...data,routines:current?data.routines.map(r=>r.id===current.id?routine:r):[...data.routines,routine]})
       onClose()
@@ -1362,9 +1323,10 @@ function CreateForm({
       return
     }
     if (type === "goal") {
+      if(goalKind==="money"&&(!start||!end||end<start))return notify("Choose a start date and an end date in order.")
       const yesno = goalKind === "yesno"
-      const n = Number(amount)
-      if (!yesno && (!Number.isFinite(n) || n <= 0)) {
+      const n = Number(amount.replace(/,/g,""))
+      if (!yesno && (!Number.isSafeInteger(n)||n<=0||!/^\d+$|^\d{1,3}(,\d{3})+$/.test(amount))) {
         notify("Choose a positive amount.")
         return
       }
@@ -1373,28 +1335,21 @@ function CreateForm({
         name: label,
         type,
         info: yesno ? `Yes or no · ${period}` : `${goalKind === "count" ? n : money(n)} · ${period}`,
-        done: false,
+        done:goalKind==="money"?(existing?.amount??0)>=n:existing?.done??false,
         goalKind,
         target: yesno ? 1 : n,
-        amount: 0,
+        startDate:start,endDate:end,anchorDay:Number(end.slice(-2)),closed:existing?.closed,
+        amount:existing?.amount??0,transactions:existing?.transactions,periodKey:existing?.info.endsWith(period)?existing.periodKey:undefined,
       }
-      commit({ ...data, extras: [extra, ...data.extras] })
-      onClose()
-      notify("Target added.")
+      saveExtra(extra)
+
       return
     }
     if (type === "once") {
-      const extra: Extra = {
-        id: `o-${Date.now().toString(36)}`,
-        name: label,
-        type,
-        info: "Once",
-        done: false,
-        dueAt: Date.now() + 60 * 60_000,
-      }
-      commit({ ...data, extras: [extra, ...data.extras] })
-      onClose()
-      notify("Reminder added.")
+      const dueAt=new Date(when).getTime()
+      if(!Number.isFinite(dueAt)||dueAt<=Date.now())return notify("Choose a future time.")
+      saveExtra({id:crypto.randomUUID(),type,name:label,info:"Once",dueAt,done:false})
+
       return
     }
     const dayCount = Number(days)
@@ -1409,17 +1364,17 @@ function CreateForm({
       type,
       info: `${list.length} milestones · ${Math.round(dayCount)} days`,
       done: false,
-      list: list.map((item) => ({ name: item, done: false })),
+      list:list.map((item,i)=>({...existing?.list?.[i],name:item,done:existing?.list?.[i]?.done??false})),
     }
-    commit({ ...data, extras: [extra, ...data.extras] })
-    onClose()
-    notify("Target added.")
+    extra.done=extra.list!.every(t=>t.done)
+    saveExtra(extra)
+
   }
 
   const description = edit
-    ? "Name and rhythm for the activity on the clock."
+    ? "Update the details below."
     : type === "repeat"
-      ? "It shows up under Underway and can be marked done."
+      ? "Choose an interval and a time window."
       : type === "goal"
         ? "Track an amount. You can mark it attained later."
         : type === "once"
@@ -1427,7 +1382,7 @@ function CreateForm({
           : "One milestone per line."
 
   return (
-    <SheetFrame titleId={titleId} title={edit ? "Edit activity" : "New target"} description={description}>
+    <SheetFrame titleId={titleId} title={edit ? "Edit target" : "New target"} description={description}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -1438,6 +1393,7 @@ function CreateForm({
           <span className="mb-2 block text-sm font-medium">Name</span>
           <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Target name" />
         </label>
+        {type==="once"&&<label className="mt-4 block">Date and time<input className="field mt-2" type="datetime-local" required value={when} onChange={e=>setWhen(e.target.value)}/></label>}
         {type === "repeat" && (
           <>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -1503,8 +1459,9 @@ function CreateForm({
             </div></>}
             <label className="mt-4 block">
               <span className="mb-2 block text-sm font-medium">Skip these dates</span>
-              <input className="field" value={excluded} placeholder="2026-12-25, 2026-12-26" onChange={(e) => setExcluded(e.target.value)} />
+              <input className="field" type="date" value="" onChange={e=>{const v=e.target.value;if(v)setExcluded([...new Set([...excluded.split(", ").filter(Boolean),v])].sort().join(", "))}}/>
             </label>
+            <div className="mt-2 flex flex-wrap gap-2">{excluded.split(", ").filter(Boolean).map(d=><button className="chip" key={d} type="button" onClick={()=>setExcluded(excluded.split(", ").filter(t=>t!==d).join(", "))}>{d} ×</button>)}</div>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <label>
                 <span className="mb-2 block text-sm font-medium">Grace (min)</span>
@@ -1530,9 +1487,9 @@ function CreateForm({
         {type === "goal" && (
           <>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className={cn("chip", goalKind === "money" && "chip-on")} onClick={() => setGoalKind("money")}>Money</button>
-              <button type="button" className={cn("chip", goalKind === "count" && "chip-on")} onClick={() => setGoalKind("count")}>Count</button>
-              <button type="button" className={cn("chip", goalKind === "yesno" && "chip-on")} onClick={() => setGoalKind("yesno")}>Yes or no</button>
+              <button type="button" className={cn("chip", goalKind === "money" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("money")}>Money</button>
+              <button type="button" className={cn("chip", goalKind === "count" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("count")}>Count</button>
+              <button type="button" className={cn("chip", goalKind === "yesno" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("yesno")}>Yes or no</button>
             </div>
             {goalKind !== "yesno" && (
             <label className="mt-4 block">
@@ -1541,15 +1498,21 @@ function CreateForm({
             </label>
             )}
             <label className="mt-4 block">
-              <span className="mb-2 block text-sm font-medium">Frequency</span>
+              <span className="mb-2 block text-sm font-medium">Repeat after the end date</span>
               <select className="field" value={period} onChange={(e) => setPeriod(e.target.value)}>
                 <option>Monthly</option>
+                {goalKind==="money"&&<option>Once</option>}
                 <option>Weekly</option>
                 <option>Yearly</option>
               </select>
             </label>
           </>
         )}
+        {type==="goal"&&goalKind==="money"&&<>
+          <label className="mt-4 block">Start date<input className="field" type="date" required value={start} onChange={e=>setStart(e.target.value)}/></label>
+          <label className="mt-4 block">End date<input className="field" type="date" min={start} required value={end} onChange={e=>setEnd(e.target.value)}/></label>
+          <p className="mt-2 text-sm text-muted-foreground">You have through the end of this date to reach 100%. {period!=="Once"&&"The next period starts the following day with a zero balance."}</p>
+        </>}
         {type === "project" && (
           <>
             <label className="mt-4 block">
@@ -1577,14 +1540,15 @@ function CreateForm({
 }
 
 function ExtraSheet({
-  extra,
+  extra,onEdit,
   data,
   titleId,
   commit,
   notify,
   onClose,
 }: {
-  extra: Extra
+  extra:Extra
+  onEdit:()=>void
   data: PaceData
   titleId: string
   commit: (next: PaceData, save?: boolean) => void
@@ -1595,8 +1559,9 @@ function ExtraSheet({
     commit({ ...data, extras: data.extras.map((item) => (item.id === extra.id ? next : item)) })
   }
   return (
-    <SheetFrame titleId={titleId} title={extra.name} description={extra.info}>
-      {extra.list ? (
+    <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.info}>
+      {extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
+
         <div>
           {extra.list.map((task, i) => (
             <button
@@ -1625,7 +1590,7 @@ function ExtraSheet({
         <Button
           className="w-full"
           onClick={() => {
-            if (extra.type === "repeat") {
+            if (extra.type === "repeat"||extra.type==="once") {
               const next = keepPromise(data, extra.id)
               commit(next)
               onClose()
@@ -1641,13 +1606,15 @@ function ExtraSheet({
           {extra.done ? "Completed" : extra.type === "goal" ? "Attained" : "Mark done"}
         </Button>
       )}
+      <Button className="mt-4 w-full" variant="secondary" onClick={onEdit}><Pencil size={16}/> {extra.type==="once"?"Edit reminder":"Edit target"}</Button>
+      {extra.type==="once"&&!extra.done&&<Button className="mt-2 w-full" variant="secondary" onClick={()=>{commit(snoozePromise(data,extra.id));onClose()}}>Snooze</Button>}
       <Button
         variant="secondary"
         className="mt-2 w-full"
         onClick={() => {
           commit({
             ...data,
-            extras: [{ ...extra, id: `c-${Date.now().toString(36)}`, name: `${extra.name} copy`, done: false }, ...data.extras],
+            extras: [{ ...extra, transactions:[], amount:0,list:extra.list?.map(t=>({...t,done:false})), dueAt:extra.type==="once"?Math.max(Date.now()+3600000,extra.dueAt??0):extra.dueAt, id: `c-${Date.now().toString(36)}`, name: `${extra.name} copy`, done: false }, ...data.extras],
           })
           notify("Copy added.")
           onClose()
@@ -1655,6 +1622,59 @@ function ExtraSheet({
       >
         Duplicate
       </Button>
+      <DeleteTarget name={extra.name} remove={()=>{commit({...data,extras:data.extras.filter(t=>t.id!==extra.id)});onClose();notify("Deleted.")}}/>
     </SheetFrame>
   )
+}
+
+function DeleteTarget({name,remove}:{name:string;remove:()=>void}){
+ const [confirm,setConfirm]=useState(false)
+ return confirm?<div className="mt-3 rounded-xl border border-border p-3"><p className="mb-3 text-sm">Delete “{name}” and its saved details? This cannot be undone.</p>
+ <div className="flex gap-2"><Button variant="secondary" onClick={()=>setConfirm(false)}>Cancel</Button><Button variant="destructive" onClick={remove}>Confirm delete</Button></div></div>:
+ <Button className="mt-2 w-full" variant="ghost" onClick={()=>setConfirm(true)}><Trash2 size={16}/>Delete</Button>
+}
+
+function LegacyTools({data,commit,close,goal=false}:{data:PaceData;commit:(d:PaceData)=>void;close:()=>void;goal?:boolean}){
+ const original=goal?data.savingName:data.projectName
+ const [name,setName]=useState(original)
+ const [size,setSize]=useState(String(goal?data.savingTarget:data.projectDays))
+ return <><details className="my-4"><summary>Edit target</summary>
+ <label>Name<input className="field" value={name} onChange={e=>setName(e.target.value)}/></label>
+ <label>{goal?"Target (KSh)":"Days"}<input className="field" inputMode="numeric" value={size} onChange={e=>setSize(e.target.value)}/></label>
+ <Button disabled={!name.trim()||!Number.isSafeInteger(+size)||+size<1} onClick={()=>{commit(goal?{...data,savingName:name.trim(),savingTarget:+size}:{...data,projectName:name.trim(),projectDays:+size});close()}}>Save changes</Button></details>
+ <DeleteTarget name={original} remove={()=>{commit(goal?{...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]}:{...data,projectName:"",tasks:[]});close()}}/></>
+}
+
+type Entry=PaceData["savingsLog"][number]
+function Ledger({balance,target,history,update,goal}:{goal?:Extra;balance:number;target:number;history:Entry[];update:(balance:number,entries:Entry[])=>void}){
+ const [input,setInput]=useState("")
+ const [error,setError]=useState("")
+ const [all,setAll]=useState(false)
+ const pct=ratio(balance,target)
+ const locked=!!(goal?.startDate&&goal.endDate&&(dateInput()<goal.startDate||dateInput()>goal.endDate))
+ function record(sign:number){
+   if(locked)return
+   const n=Number(input.replace(/,/g,""))
+   if(!/^\d+$|^\d{1,3}(,\d{3})+$/.test(input)||n<=0||!Number.isSafeInteger(n)||!Number.isSafeInteger(balance+sign*n))return setError("Enter a positive whole number of shillings.")
+   if(sign<0&&n>balance)return setError("You can withdraw up to "+money(balance)+".")
+   const total=balance+sign*n
+   update(total,[{id:crypto.randomUUID(),at:Date.now(),delta:sign*n,total},...history].slice(0,200))
+   setError("");setInput("")
+ }
+ return <div className="ledger">
+ <div className="line" aria-live="polite"><strong className="text-2xl">{money(balance)}</strong><b>{pct}%</b></div>
+ <Meter value={pct}/>
+ <p className="my-3 text-sm">{balance>=target?"Goal reached":money(target-balance)+" remaining"} · Goal {money(target)}</p>
+ {goal&&<div className="mb-4 text-sm"><b>{goalTime(goal)}</b>{goal.startDate&&<p>{goal.startDate} – {goal.endDate}</p>}
+ {!!goal.closed?.length&&<details><summary>Past periods</summary>{[...goal.closed].reverse().map(c=><p key={c.end}>{c.end} · {money(c.amount)} of {money(c.target)} · {c.amount>=c.target?"Met":"Not met"}</p>)}</details>}</div>}
+ <label className="block text-sm">Amount (KSh)<input className="field mt-2" inputMode="numeric" value={input} placeholder="0" onChange={e=>{setInput(e.target.value);setError("")}}/></label>
+ {error&&<p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+ <div className="mt-3 grid grid-cols-2 gap-2"><Button disabled={locked} onClick={()=>record(1)}>Add money</Button><Button variant="secondary" disabled={locked||balance<=0} onClick={()=>record(-1)}>Withdraw</Button></div>
+ <h3 className="mt-5 font-medium">Transactions</h3>
+ {!history.length&&<p className="text-sm text-muted-foreground">No transactions yet</p>}
+ {history.slice(0,all?history.length:3).map(t=><div className="line border-b border-border py-3 text-sm" key={t.id}>
+ <span>{t.delta>0?"Added":"Withdrew"} {money(Math.abs(t.delta))}<small className="block text-muted-foreground">{new Date(t.at).toLocaleString()}</small></span>
+ <span>{money(t.total)}</span></div>)}
+ {history.length>3&&<button className="linkish py-3" onClick={()=>setAll(!all)}>{all?"Show less":"See all transactions"}</button>}
+ </div>
 }

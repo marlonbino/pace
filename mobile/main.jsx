@@ -11,7 +11,7 @@ import {planned} from '@/lib/planned'
 import {inQuietHours,zoneParts} from '@/lib/schedule'
 
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&latest)window.dispatchEvent(new CustomEvent("pace-plan",{detail:latest}))})
-const sound='pace_chime.wav', channelId='pace_sound_v3'
+const sound='pace_chime.wav', channelId='pace_sound_v5'
 const channel=()=>alarms.createChannel({id:channelId,name:'Pace reminders',importance:5,sound,vibration:true})
 window.addEventListener('pace-test',async()=>{
  try{
