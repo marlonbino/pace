@@ -223,7 +223,7 @@ function FilesPanel({data,commit,owner}:Space&{owner:string}){
  async function save(){
   try{
    const source=owner==="guest"?"device:"+deviceId():"account:"+await checksum("pace-owner:"+owner)
-   const envelope={schema:4,version:"1.3.0",id:crypto.randomUUID(),source,exportedAt:new Date().toISOString(),data}
+   const envelope={schema:4,version:"1.3.1",id:crypto.randomUUID(),source,exportedAt:new Date().toISOString(),data}
    const digest=await checksum(JSON.stringify(envelope))
    const proof=owner!=="guest"&&navigator.onLine?await fileProof(owner,digest).catch(()=>null):null
    const text=JSON.stringify({...envelope,digest,mac:proof?.mac})

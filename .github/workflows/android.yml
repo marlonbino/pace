@@ -26,7 +26,7 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader playwright-core@1.56.1
           node --experimental-strip-types src/lib/schedule.test.ts
           node --experimental-strip-types src/lib/routines.test.ts
-          VITE_PACE_VERSION="1.3.0" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          VITE_PACE_VERSION="1.3.1" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
           grep -Fq '.px-6' mobile-dist/assets/*.css
           node mobile/layout.mjs
           npm pkg set dependencies.@capacitor/local-notifications=7
@@ -47,8 +47,8 @@ jobs:
           python3 mobile/brand.py
           sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 24/' android/variables.gradle
           grep 'minSdkVersion = 24' android/variables.gradle
-          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.3.0\"/" android/app/build.gradle
-          grep -F "1.3.0" android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.3.1\"/" android/app/build.gradle
+          grep -F "1.3.1" android/app/build.gradle
           grep -q 'local-notifications' android/capacitor.settings.gradle
       - name: Compile Android release candidate
         run: |
@@ -70,7 +70,7 @@ jobs:
           print('Bundled chime matches source')
           PY
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.app'"
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.3.0'"
+          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.3.1'"
           grep -F 'minSdkVersion = 24' ../android/variables.gradle
           "$(dirname "$aapt")/zipalign" -f -P 16 4 unsigned.apk ../aligned.apk
           cd ..

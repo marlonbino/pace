@@ -142,23 +142,37 @@ export function skipRoutine(routine: Routine, events: RoutineEvent[], now: numbe
   }
 }
 
-export function pauseRoutineFor(routine: Routine, ms: number, now: number) {
-  return { ...routine, paused: false, pauseFrom: now, pausedUntil: now + ms, pausedRemainingMs: 0 }
+/** null means manual resume. A timestamp at or before now resumes immediately. */
+export function setRoutinePause(r:Routine,until:number|null,now:number,zone:string):Routine {
+ const base={...r,snoozedUntil:0,snoozedSlot:0,pausedRemainingMs:0}
+ if(until===null)return {...base,paused:true,pauseFrom:now,pausedUntil:0,pausedRemainingMs:Math.max(0,r.dueAt-now)}
+ const restart=Math.max(until,now)
+ const next={...base,paused:false,pauseFrom:restart>now?now:0,pausedUntil:restart>now?restart:0,countedFrom:restart}
+ const step=Math.max(1,r.every)*60000
+ // Windowed reminders return to the first eligible slot, respecting weekdays and exclusions.
+ if(r.windowed)next.dueAt=firstSlot(next,restart,zone)
+ else if(r.mode==="rolling")next.dueAt=restart+step
+ else {
+   const anchor=r.dueAt||now
+   next.dueAt=anchor+Math.ceil((restart-anchor)/step)*step
+ }
+ return next
 }
-
-export function toggleRoutinePause(routine: Routine, now: number) {
-  if (routine.paused) {
-    return { ...routine, paused: false, dueAt: now + Math.max(0, routine.pausedRemainingMs), pausedRemainingMs: 0 }
-  }
-  const remain = routine.dueAt > now ? routine.dueAt - now : 0
-  return { ...routine, paused: true, pausedRemainingMs: remain }
+export function pauseRoutineFor(routine:Routine,ms:number,now:number){
+ return setRoutinePause(routine,now+ms,now,Intl.DateTimeFormat().resolvedOptions().timeZone)
+}
+export function toggleRoutinePause(routine:Routine,now:number){
+ return setRoutinePause(routine,routine.paused||routine.pausedUntil>now?now:null,now,Intl.DateTimeFormat().resolvedOptions().timeZone)
 }
 
 export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: number, timeZone: string) {
   let next = routine.countedFrom > 0 ? routine : { ...routine, countedFrom: routine.dueAt > 0 ? routine.dueAt : now }
   if (next.paused) return { routine: next, events }
   if (next.pausedUntil > now && now >= next.pauseFrom) return { routine: next, events }
-  if(next.windowed && (!next.dueAt || (next.dueAt>=next.pauseFrom && next.dueAt<next.pausedUntil))){
+  if(next.pausedUntil>0&&now>=next.pausedUntil){
+    next=setRoutinePause(next,next.pausedUntil,next.pausedUntil,timeZone)
+  }
+  if(next.windowed && !next.dueAt){
     next={...next,dueAt:firstSlot(next,Math.max(next.countedFrom,next.pausedUntil),timeZone)}
   }
   if(next.windowed && (!next.dueAt || next.dueAt>now || next.snoozedUntil>now))return {routine:next,events}

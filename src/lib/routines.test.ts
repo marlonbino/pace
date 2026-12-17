@@ -1,3 +1,5 @@
+import {setRoutinePause} from "./routines.ts"
+import {planned} from "./planned.ts"
 import assert from "node:assert/strict"
 import { makeRoutine, mapRoutine, reconcileAll, withoutRoutine } from "./routines.ts"
 import { slotsInRange } from "./schedule.ts"
@@ -108,3 +110,24 @@ assert.equal(firstSlot(midday,cursor,zone),at('2026-12-18','11:30'))
 assert.equal(firstSlot({...midday,weekdays:[1]},cursor,zone),at('2026-12-21','11:30'))
 assert.equal(firstSlot({...midday,monthDay:31},at('2027-02-01','09:00'),zone),at('2027-02-28','11:30'))
 assert.equal(completeRoutine({...midday,mode:'rolling',dueAt:cursor-1},[],cursor,zone).routine.dueAt,at('2026-12-18','11:30'))
+
+const minute=60000
+const windowed=makeRoutine({...pair()[0],windowed:true,windowStart:11*60,windowEnd:16*60,firstAfter:true})
+const timed=setRoutinePause(windowed,start+95*minute,start,zone)
+assert.equal(timed.dueAt,start+120*minute)
+assert.equal(reconcileAll([timed],[],start+95*minute,zone).events.length,0)
+assert.deepEqual(reconcileAll([timed],[],start+122*minute,zone).events.map(e=>e.at),[start+120*minute])
+assert.equal(setRoutinePause(timed,start+17*minute,start+17*minute,zone).dueAt,start+30*minute)
+assert.equal(setRoutinePause(windowed,start+30*minute,start,zone).dueAt,start+30*minute)
+const manual=setRoutinePause(windowed,null,start,zone)
+assert.equal(reconcileAll([manual],[],start+10*86400000,zone).events.length,0)
+const fixed=setRoutinePause(pair()[0],start+95*minute,start,zone)
+assert.equal(fixed.dueAt,start+120*minute)
+assert.equal(reconcileAll([fixed],[],start+96*minute,zone).events.length,0)
+const rolling=setRoutinePause({...pair()[0],mode:"rolling"},start+17*minute,start,zone)
+assert.equal(rolling.dueAt,start+47*minute)
+assert.equal(reconcileAll([rolling],[],start+18*minute,zone).events.length,0)
+const restored=makeRoutine(JSON.parse(JSON.stringify(timed)))
+assert.equal(planned({routines:[restored],extras:[]} as any,start,start+130*minute,zone)[0].at,timed.dueAt)
+assert.equal(planned({routines:[manual],extras:[]} as any,start,start+130*minute,zone).length,0)
+console.log("Custom pause boundaries, resume, reload, scheduling and review exclusion passed")

@@ -27,6 +27,8 @@ Android bundles the interface locally. Reopen periodically to refresh up to 128 
 
 ### Data, recovery and account boundaries
 
+In **Manage → Pause reminder**, enter any combination of whole days, hours and minutes, choose a local date and time, or pause until you resume manually. Review the next eligible reminder before confirming. You can change a pause or resume early from **Targets → Paused**. Paused times do not enter review or affect your score. An eligible reminder exactly at the end of a pause still runs.
+
 Routines accept custom hours and minutes within a daily window. For example, 17 minutes from 11 AM to 1 PM gives seven reminders when the first waits for the interval. The device alert switch suppresses popups and cancels pending Android notifications, including test sounds. Scheduling and review continue. Android and browser permissions are separate from this setting.
 
 Profile photos are center-cropped, re-encoded as 240-pixel JPEGs and included in sync and exports. Light and dark modes share a neutral primary action and use blue for progress and selection.

@@ -42,8 +42,6 @@ import {
   money,
   parts,
   parsePace,
-  pauseFor,
-  pauseRoutine,
   promiseList,
   quietNow,
   removeRoutine,
@@ -57,13 +55,12 @@ import {
   type Task,
 } from "@/lib/pace"
 import { consistencyExact, distributeTasks, expectedByDay, recoveryPlan, scheduleSummary } from "@/lib/schedule"
-import { firstSlot, makeRoutine } from "@/lib/routines"
+import { firstSlot, makeRoutine, setRoutinePause, type Routine } from "@/lib/routines"
 import { cn } from "@/lib/utils"
 
 type Tab = "today" | "targets" | "rhythm" | "you"
 
 type Sheet =
-  | { kind: "options" }
   | { kind: "routine"; id: string }
   | { kind: "project" }
   | { kind: "goal" }
@@ -339,8 +336,8 @@ export function PaceApp() {
     const routine = data.routines.find((item) => item.id === current.id)
     if (routine&&(routine.paused||routine.pausedUntil>Date.now())) {
       const now=Date.now()
-      const dueAt=routine.windowed?firstSlot({...routine,pausedUntil:0},now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+routine.pausedRemainingMs
-      pace.commit({...data,routines:data.routines.map(r=>r.id===current.id?{...r,paused:false,pausedUntil:0,pauseFrom:0,countedFrom:now,dueAt}:r)})
+      const resumed=setRoutinePause(routine,now,now,Intl.DateTimeFormat().resolvedOptions().timeZone)
+      pace.commit({...data,routines:data.routines.map(r=>r.id===current.id?resumed:r)})
       notify("Resumed.")
       return
     }
@@ -364,15 +361,6 @@ export function PaceApp() {
     pace.commit(skipPromise(data, promiseList(data)[0].id))
     close()
     notify("Skipped this one.")
-  }
-
-  function togglePause() {
-    const id = promiseList(data)[0]?.id
-    const next = pauseRoutine(data, Date.now(), id)
-    const routine = next.routines.find((item) => item.id === id)
-    pace.commit(next)
-    close()
-    notify(routine?.paused ? "Paused." : "Resumed.")
   }
 
   const look =
@@ -407,7 +395,7 @@ review={<Review data={data} commit={pace.commit}/>}
         edit={(id,type)=>setSheet({kind:"create",edit:true,type,id})}
         create={type=>setSheet({kind:"create",type})}
         onNew={() => setSheet({ kind: "choose" })}
-        onActive={() => setSheet({ kind: "options" })}
+
         onRoutine={(id) => setSheet({ kind: "routine", id })}
         onProject={() => setSheet({ kind: "project" })}
         onGoal={() => setSheet({ kind: "goal" })}
@@ -445,7 +433,7 @@ review={<Review data={data} commit={pace.commit}/>}
             onDone={finishActive}
             onSnooze={snooze}
             onSkip={skipActive}
-            onPause={togglePause}
+
             onEdit={() => {
               const id=sheet?.kind==="routine"||sheet?.kind==="extra"?sheet.id:promiseList(data)[0]?.id
               setSheet({kind:"create",type:data.extras.find(e=>e.id===id)?.type??"repeat",edit:true,id})
@@ -547,7 +535,7 @@ review:ReactNode
   const hero = list[0] ?? { id: "", name: "Nothing waiting", every: 30, seconds: 0, dueAt: 0 }
   const rest = list.slice(1)
   const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
-  const due=heroRoutine?.paused||heroRoutine&&heroRoutine.pausedUntil>Date.now()?"Paused":hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
+  const due=heroRoutine?.paused?"Until you resume":heroRoutine&&heroRoutine.pausedUntil>Date.now()?"Resumes "+dueText(heroRoutine.pausedUntil):hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
 
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
@@ -572,7 +560,7 @@ review:ReactNode
         <div className="line"><span className="eyebrow"><i/>{!hero.id?"Your pace":resume?"Paused":hero.seconds===0?"Due now":"Next reminder"}</span>
         {hero.id&&<button className="editpill" onClick={onMore}><Pencil size={14}/> Manage</button>}</div>
         {hero.id?<><button className="heroTitle" onClick={onMore}>{hero.name}</button>
-        <Clock seconds={hero.seconds} compact/>
+        {!heroRoutine?.paused&&<Clock seconds={hero.seconds} compact/>}
         <p className="subdue"><Repeat2 size={16}/>{due}</p>
         <div className="heroActions">
           <button onClick={onDone}>{resume?<Play size={16}/>:<Check size={17}/>}{resume?"Resume":"Mark done"}</button>
@@ -592,9 +580,9 @@ review:ReactNode
           <Pages items={rest} label="upcoming reminders">{page=>page.map((item) => (
             <ScheduleRow
               key={item.id}
-              time={dueText(Date.now()+item.seconds*1000)}
+              time={data.routines.some(r=>r.id===item.id&&r.paused)?"Paused":dueText(Date.now()+item.seconds*1000)}
               title={item.name}
-              meta={data.routines.find(r=>r.id===item.id)?.paused?"Paused":heroRoutine?.id===item.id||data.routines.some(r=>r.id===item.id)?everyLabel(item.every):"One time"}
+              meta={data.routines.find(r=>r.id===item.id)?.paused?"Paused":data.routines.some(r=>r.id===item.id&&r.pausedUntil>Date.now())?"Resumes":heroRoutine?.id===item.id||data.routines.some(r=>r.id===item.id)?everyLabel(item.every):"One time"}
               remain={countdownLabel(item.seconds)}
               onClick={() => (data.routines.some((routine) => routine.id === item.id) ? onRoutine(item.id) : onExtra(item.id))}
             />
@@ -672,7 +660,7 @@ function listPct(list: Task[]) {
 
 function Targets({data,commit,edit,create,onNew,onRoutine,onProject,onGoal,onExtra}:{
  create:(type:TargetType)=>void;data:PaceData;commit:(next:PaceData)=>void;edit:(id:string,type:TargetType)=>void
- onNew:()=>void;onRoutine:(id:string)=>void;onProject:()=>void;onGoal:()=>void;onExtra:(id:string)=>void;onActive:()=>void
+ onNew:()=>void;onRoutine:(id:string)=>void;onProject:()=>void;onGoal:()=>void;onExtra:(id:string)=>void
 }){
  const [query,setQuery]=useState("")
  const [state,filter]=useState("all"),[category,pick]=useState("all")
@@ -744,7 +732,7 @@ function PaceSheet({
   onDone,
   onSnooze,
   onSkip,
-  onPause,
+
   onEdit,
   onChoose,
   onBack,
@@ -763,7 +751,7 @@ function PaceSheet({
   onDone: () => void
   onSnooze: (id?: string) => void
   onSkip: () => void
-  onPause: () => void
+
   onEdit: () => void
   onChoose: (type: TargetType) => void
   onBack: () => void
@@ -790,7 +778,7 @@ function PaceSheet({
               onDone={onDone}
               onSnooze={onSnooze}
               onSkip={onSkip}
-              onPause={onPause}
+
               onEdit={onEdit}
               onChoose={onChoose}
               onBack={onBack}
@@ -839,6 +827,54 @@ function SheetFrame({
   )
 }
 
+function PauseControl({routine,hour12,save}:{routine:Routine;hour12:boolean;save:(next:Routine,message:string)=>void}){
+ const [open,show]=useState(false)
+ const [mode,select]=useState<"duration"|"until"|"manual">("duration")
+ const [fields,change]=useState(["","",""])
+ const [date,setDate]=useState(""),[time,setTime]=useState("")
+ const now=Date.now()
+ const paused=routine.paused||routine.pausedUntil>now
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+ const format=(at:number)=>new Date(at).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",hour12,year:new Date(at).getFullYear()!==new Date().getFullYear()?"numeric":undefined})
+ function finish(until:number|null){
+  const stamp=Date.now()
+  if(until!==null&&until<=stamp)return
+  const next=setRoutinePause(routine,until,stamp,zone)
+  if(until!==null&&!next.dueAt)return
+  save(next,until===null?"Paused until you resume.":"Paused until "+format(until)+".")
+ }
+ function resume(){
+  const stamp=Date.now()
+  save(setRoutinePause(routine,stamp,stamp,zone),"Resumed.")
+ }
+ if(!open)return <>
+  {routine.pausedUntil>now&&<p className="pauseInfo">Resumes {format(routine.pausedUntil)}{routine.dueAt>=routine.pausedUntil?" · Next reminder "+format(routine.dueAt):""}</p>}
+  {paused&&<Button onClick={resume}><Play size={16}/>Resume reminder</Button>}
+  <Button variant="secondary" onClick={()=>{
+   const d=new Date(routine.pausedUntil>now?routine.pausedUntil:now+3600000)
+   setDate(dateInput(d));setTime(String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"))
+   select(routine.pausedUntil>now?"until":"duration");show(true)
+  }}>{paused?"Change pause":"Pause reminder"}</Button>
+ </>
+ const [days,hours,minutes]=fields.map(Number)
+ const end=new Date(now)
+ end.setDate(end.getDate()+days)
+ const elapsed=(60*hours+minutes)*60000
+ const until=mode==="manual"?null:mode==="until"?+new Date(date+"T"+time):+end+elapsed
+ const valid=until===null||(Number.isFinite(+new Date(until))&&until>now&&(mode!=="duration"||fields.every(v=>/^\d*$/.test(v))))
+ const preview=valid&&until!==null?setRoutinePause(routine,until,now,zone):null
+ const fits=!preview||!!preview.dueAt
+ return <section className="pauseBox">
+  <h3>Pause reminder</h3>
+  <div className="seg">{(["duration","until","manual"] as const).map((key,i)=><button type="button" key={key} aria-pressed={mode===key} onClick={()=>select(key)}>{["For","Until","Manual"][i]}</button>)}</div>
+  {mode==="duration"&&<div className="twin">{["Days","Hours","Minutes"].map((label,i)=><label key={label}>{label}<input className="field" inputMode="numeric" placeholder="0" value={fields[i]} onChange={e=>change(fields.map((v,j)=>i===j?e.target.value:v))}/></label>)}</div>}
+  {mode==="until"&&<div className="twin"><label>Resume date<input type="date" className="field" min={dateInput()} value={date} onChange={e=>setDate(e.target.value)}/></label><label>Resume time<input type="time" className="field" value={time} onChange={e=>setTime(e.target.value)}/></label></div>}
+  <div className="pauseInfo" aria-live="polite">{until===null?"Paused until you choose Resume reminder.":!valid?(mode==="duration"?"Enter a duration of at least one minute.":"Choose a future date and time."):!fits?"No reminder fits after this pause. Check your schedule.":<><strong>Resumes {format(until)}</strong><br/>Next reminder {format(preview!.dueAt)}</>}</div>
+  <p>Reminders during the pause won’t count or need review.</p>
+  <div className="twin"><button type="button" disabled={!valid||!fits} onClick={()=>finish(until)}>Confirm pause</button><button type="button" onClick={()=>show(false)}>Cancel</button></div>
+ </section>
+}
+
 function SheetBody(props: {
   sheet: Sheet
   data: PaceData
@@ -847,7 +883,7 @@ function SheetBody(props: {
   onDone: () => void
   onSnooze: (id?: string) => void
   onSkip: () => void
-  onPause: () => void
+
   onEdit: () => void
   onChoose: (type: TargetType) => void
   onBack: () => void
@@ -882,55 +918,21 @@ function SheetBody(props: {
     )
   }
 
-  if (sheet.kind === "options") {
-    return (
-      <SheetFrame titleId={props.titleId} title={hero.name} description={everyLabel(hero.every)}>
-        <div className="flex flex-col gap-2">
-          <Button variant="secondary" className="w-full" onClick={() => props.onSnooze()}>
-            Snooze {data.routines.find(r=>r.id===hero.id)?.snoozeMin??data.snoozeMin} min
-          </Button>
-          {data.routines.some((routine) => routine.id === hero.id) && (
-            <Button
-              variant="secondary"
-              className="w-full"
-              onClick={() => {
-                props.commit(pauseFor(data, 3 * 24 * 60 * 60 * 1000, Date.now(), hero.id))
-                props.onClose()
-                props.notify("Paused for 3 days. Those slots are not missed.")
-              }}
-            >
-              Pause 3 days
-            </Button>
-          )}
-          {data.routines.some((routine) => routine.id === hero.id) && (
-            <Button variant="secondary" className="w-full" onClick={props.onEdit}>
-              Edit activity
-            </Button>
-          )}
-          <Button variant="destructive" className="w-full" onClick={props.onSkip}>
-            Skip this reminder
-          </Button>
-        </div>
-      </SheetFrame>
-    )
-  }
   if (sheet.kind === "routine") {
     const routine = data.routines.find((item) => item.id === sheet.id)
     if (!routine) return null
     const item = promiseList(data).find((entry) => entry.id === routine.id)
     return (
       <SheetFrame titleId={props.titleId} title={routine.name} description={everyLabel(routine.every)}>
-        <p className="display text-5xl">{countdownLabel(item?.seconds ?? 0)}</p>
+        {routine.paused?<p>Paused until you resume</p>:<p className="display text-5xl">{countdownLabel(item?.seconds ?? 0)}</p>}
         <div className="mt-5 grid gap-2">
           <Button variant="secondary" onClick={props.onEdit}><Pencil size={16}/> Edit reminder</Button>
-          <Button variant="secondary" onClick={()=>{
-            const now=Date.now(),paused=routine.paused||routine.pausedUntil>now
-            const r={...routine,paused:!paused,pausedUntil:0,pauseFrom:0,pausedRemainingMs:Math.max(0,routine.dueAt-now),snoozedUntil:0,snoozedSlot:0}
-            if(paused){r.countedFrom=now;r.dueAt=r.windowed?firstSlot(r,now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+(routine.pausedRemainingMs||routine.every*60000)}
-            props.commit({...data,routines:data.routines.map(a=>a.id===r.id?r:a)});props.onClose()
-          }}>{routine.paused||routine.pausedUntil>Date.now()?"Resume reminder":"Pause reminder"}</Button>
+          <PauseControl key={routine.id} routine={routine} hour12={data.hour12} save={(next,message)=>{
+            props.commit({...data,routines:data.routines.map(r=>r.id===routine.id?next:r)})
+            props.onClose()
+            props.notify(message)
+          }}/>
           {!routine.paused&&routine.pausedUntil<=Date.now()&&<>
-          <Button variant="secondary" onClick={()=>{props.commit(pauseFor(data,259200000,Date.now(),routine.id));props.onClose()}}>Pause 3 days</Button>
           <Button variant="secondary" onClick={()=>{props.commit(skipPromise(data,routine.id));props.onClose()}}>Skip this reminder</Button>
 
           <Button
@@ -1569,7 +1571,7 @@ function Updates({data}:{data:PaceData}){
  const [busy,setBusy]=useState(false)
  const [available,setAvailable]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
- const current=import.meta.env.VITE_PACE_VERSION||"1.3.0"
+ const current=import.meta.env.VITE_PACE_VERSION||"1.3.1"
  async function check(){
   setAvailable("")
   if(!navigator.onLine){setMessage("Offline. Connect to check for updates.");return}
