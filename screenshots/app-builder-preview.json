@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Pace",
+      "hasCanvas": false,
+      "bodyTextLen": 463,
+      "bodyTextHash": "e065817d0473dc9dc619fcb09943d525b59a16d961d997a80f5b6935483f1a4a",
+      "bodyTextPrefix": "pace M First light Now Today · Day 6 Good morning, Marlon Up nex",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Pace",
+      "hasCanvas": false,
+      "bodyTextLen": 463,
+      "bodyTextHash": "e065817d0473dc9dc619fcb09943d525b59a16d961d997a80f5b6935483f1a4a",
+      "bodyTextPrefix": "pace M First light Now Today · Day 6 Good morning, Marlon Up nex",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}
