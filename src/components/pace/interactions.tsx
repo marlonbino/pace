@@ -64,11 +64,11 @@ export function Decode({text}:{text:string}){
 export function DrawTick(){
  return <svg className="drawtick" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2"><circle cx="12" cy="12" r="10" pathLength="1"/><path d="m7.5 12 3 3 6-6" pathLength="1"/></svg>
 }
-const colors=["#ddcffb","#d5eccf","#ffdbb8","#badfee","#ffd0d8"]
+const colors=["#deedff","#c7d9f4","#f2f5fa","#badfee","#d2e6ff"]
 export function Face({n}:{n:number}){
  const skin=["#9d5636","#e3a673","#6a3626","#c98456","#f5bc8f"][n]
  return <svg aria-hidden viewBox="0 0 48 48" width="100%" height="100%"><circle cx="24" cy="24" r="24" fill={colors[n]}/>
- <path d="M6 48Q8 34 24 34T42 48" fill={["#57438b","#397c78","#974464","#2d5174","#af613d"][n]}/>
+ <path d="M6 48Q8 34 24 34T42 48" fill={["#1c63cf","#10161f","#2360a8","#2d5174","#1c2842"][n]}/>
  <rect x="19" y="28" width="10" height="11" rx="5" fill={skin}/>
  <circle cx="24" cy="22" r="13" fill={skin}/>
  <g fill="#292037">{n===0?<><circle cx="14" cy="12" r="7"/><circle cx="33" cy="11" r="7"/><path d="M11 22Q8 1 28 7Q37 8 37 22L30 13Q21 20 11 22"/></>:n===1?<path d="M10 23Q8 6 23 7L36 5Q42 18 23 16L14 14Z"/>:n===2?<><circle cx="16" cy="12" r="7"/><circle cx="24" cy="10" r="8"/><circle cx="32" cy="12" r="7"/></>:n===3?<path d="M9 17Q13 -2 35 10L39 17Z" fill="#305a92"/>:<path d="M10 28Q4 8 22 6Q42 6 38 32L33 17L22 12L13 22Z"/>}

@@ -14,6 +14,7 @@ try{
   await wait(4000)
  }
  await page.locator(".mast button[aria-label^=Switch]").waitFor()
+ await page.locator('.pacebrand svg circle').waitFor()
  const theme=()=>page.locator(".device").getAttribute("data-theme")
  const initial=await theme()
  await page.locator(".mast button[aria-label^=Switch]").click()
