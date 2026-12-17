@@ -23,7 +23,7 @@ Status words: implemented and verified, implemented but not fully verified, part
 
 - **Partial.** Savings still add in KSh. Closed months are archived separately, and carry-over is optional. A goal can be money, a count, or yes/no. There is no quarterly engine and no currency picker beyond the KSh label.
 - **Partial.** Apply schedule still assigns days. Estimated hours, dependencies, and a capacity warning on screen are not built. `overCapacityHours` remains a tested function.
-- **Partial.** One-time reminders, search, duplicate, and a six-line agenda exist. There is no month calendar, heatmap, or briefing.
+- **Partial.** One-time reminders, search, duplicate, and an agenda list exist. Rhythm has a sixteen-week heatmap, and Today opens a briefing counted from real routines. There is still no month grid.
 
 ## Privacy
 
