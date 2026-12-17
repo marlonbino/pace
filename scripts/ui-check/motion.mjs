@@ -10,7 +10,10 @@ try{
  const wait=ms=>page.waitForTimeout(ms)
  for(let i=0;i<20;i++){
   await page.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
-  if(await btn("Skip for now").waitFor({timeout:2500}).then(()=>true).catch(()=>false)){await click("Skip for now");break}
+  if(await btn("Skip for now").waitFor({timeout:2500}).then(()=>true).catch(()=>false)){
+   await click("Skip for now");await click("Insights")
+   if(await btn("5 days").count()){await click("Today");break}
+  }
   await page.close()
   page=await browser.newPage({viewport:{width:375,height:820},timezoneId:"Africa/Nairobi"})
   page.setDefaultTimeout(8500)
@@ -115,6 +118,27 @@ try{
  await phone.reload({waitUntil:"domcontentloaded"})
  await phone.locator(".heroTitle").filter({hasText:"Test"}).waitFor()
  await phone.getByRole("button",{name:"Targets",exact:true}).tap()
+ const nextTargets=phone.getByRole("button",{name:"Next targets",exact:true})
+ const prevTargets=phone.getByRole("button",{name:"Previous targets",exact:true})
+ const targetRows=phone.locator(".rowOpen")
+ await nextTargets.waitFor()
+ assert.equal(await targetRows.count(),5)
+ await nextTargets.tap()
+ await wait(420)
+ assert.equal(await targetRows.count(),5)
+ await nextTargets.tap()
+ await wait(420)
+ assert.equal(await targetRows.count(),2)
+ await prevTargets.tap();await wait(320)
+ await prevTargets.tap();await wait(320)
+ await phone.getByPlaceholder("Search").fill("Test 11")
+ await wait(400)
+ assert.equal(await targetRows.count(),1)
+ await phone.getByPlaceholder("Search").fill("")
+ await phone.getByRole("button",{name:"Today",exact:true}).tap()
+ await phone.getByRole("button",{name:"Targets",exact:true}).tap()
+ await wait(400)
+ console.log("Targets paging 5/5/2, previous and filtered results passed")
  const client=await phone.context().newCDPSession(phone)
  async function gesture(x,y,dx,dy){
    for(let k=0;k<=15;k++){
@@ -126,6 +150,7 @@ try{
  }
  const row=phone.locator(".rowOpen").nth(4)
  await row.waitFor()
+ await row.scrollIntoViewIfNeeded()
  const rect=await row.boundingBox()
  await gesture(rect.x+100,rect.y+30,5,-227)
  assert.ok(await phone.locator(".scroller").evaluate(el=>el.scrollTop>50))

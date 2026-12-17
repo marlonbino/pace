@@ -1,3 +1,4 @@
+import {Pages} from "./pages"
 import { useState } from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { planned } from "@/lib/planned"
@@ -31,7 +32,7 @@ export function Month({data}:{data:PaceData}){
  {Array.from({length:count},(_,i)=><button key={i} aria-pressed={d===i+1} style={i===0?{gridColumnStart:offset+1}:undefined} className={"min-h-11 rounded-lg "+(d===i+1?"bg-foreground text-background":"")} onClick={()=>set([y,m,i+1])}>{i+1}</button>)}
  </div>
  <div className="my-3 flex justify-between"><b>{d} · {rows.length} entries</b><button onClick={()=>set([today.year,today.month,today.day])}>Today</button></div>
- {rows.map((r,i)=><div key={i} className="flex justify-between gap-3 border-t border-border py-3 text-sm"><span>{clock.format(r.at)} · {r.name}</span><span>{r.label}</span></div>)}
+ <Pages key={start} items={rows} label="calendar">{page=>page.map((r,i)=><div key={i} className="flex justify-between gap-3 border-t border-border py-3 text-sm"><span>{clock.format(r.at)} · {r.name}</span><span>{r.label}</span></div>)}</Pages>
  {!rows.length&&<p className="py-4 text-muted-foreground">No scheduled reminders or recorded activity.</p>}
  </section>
 }

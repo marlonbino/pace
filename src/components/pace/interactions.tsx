@@ -1,3 +1,4 @@
+import {Pages} from "./pages"
 import {useEffect,useState,useRef,type ReactNode,type MouseEvent} from "react"
 import {flushSync} from "react-dom"
 import {AnimatePresence,Reorder,motion,useDragControls,useMotionValue,useReducedMotion,useTransform,animate} from "motion/react"
@@ -86,11 +87,11 @@ export function Fan({selected,choose}:{selected?:number;choose:(n?:number)=>void
 export function Stack({items}:{items:PacePromise[]}){
  const [expanded,toggle]=useState(false)
  if(!items.length)return <p className="mt-3">No upcoming reminders</p>
- return <button className={"pile"+(expanded?" expanded":"")} aria-expanded={expanded} onClick={()=>toggle(!expanded)}>
+ return <Pages items={items} label="briefing">{page=><button className={"pile"+(expanded?" expanded":"")} aria-expanded={expanded} onClick={()=>toggle(!expanded)}>
  <span className="line"><strong>Upcoming · {items.length}</strong><span className="linkish">{expanded?"Collapse":"Expand"}</span></span>
- <span className="notices">{items.map((item,i)=><span key={item.id} className="notice" style={{marginTop:expanded?i*72:0,zIndex:items.length-i,transform:expanded?"none":"translateY("+Math.min(i,2)*8+"px) scale("+ (1-Math.min(i,2)*.06)+")",opacity:expanded||i<3?1:0}}>
+ <span className="notices">{page.map((item,i)=><span key={item.id} className="notice" style={{marginTop:expanded?i*72:0,zIndex:page.length-i,transform:expanded?"none":"translateY("+Math.min(i,2)*8+"px) scale("+ (1-Math.min(i,2)*.06)+")",opacity:expanded||i<3?1:0}}>
  <Bell size={16}/><b>{item.name}</b><small>{item.seconds?new Date(Date.now()+item.seconds*1000).toLocaleString(undefined,{weekday:"short",hour:"numeric",minute:"2-digit"}):"Due now"}</small></span>)}</span>
- </button>
+ </button>}</Pages>
 }
 export function Depth({days}:{days:{id:string;v:number}[]}){
  const [index,set]=useState(days.length-1)
@@ -99,7 +100,7 @@ export function Depth({days}:{days:{id:string;v:number}[]}){
  return <section className="depth" aria-label="Daily results" onKeyDown={e=>{if(e.key==="ArrowLeft")move(-1);if(e.key==="ArrowRight")move(1)}}>
  <div className="line"><button aria-label="Previous day" disabled={!index} onClick={()=>move(-1)}><ChevronLeft/></button><b aria-live="polite">{new Date(days[index].id+"T12:00:00").toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"short"})}</b><button aria-label="Next day" disabled={index===days.length-1} onClick={()=>move(1)}><ChevronRight/></button></div>
  <div className="slides" onTouchStart={e=>first.current=e.touches[0].clientX} onTouchEnd={e=>{const dx=e.changedTouches[0].clientX-first.current;if(Math.abs(dx)>32)move(dx<0?1:-1)}}>
- {days.map(({id,v},i)=><button key={id} tabIndex={i===index?0:-1} aria-current={i===index?"date":undefined} onClick={()=>set(i)} style={{transform:"translateX("+((i-index)*106)+"%) scale("+(index===i?1:.87)+")",filter:index===i?"none":"blur(1.6px)",opacity:index===i?1:.62}}><small>{new Date(id+"T12:00:00").toLocaleDateString(undefined,{weekday:"short"})}</small><strong><Roll value={v}/></strong> kept</button>)}
+ {days.slice(Math.max(0,index-2),index+3).map(({id,v},pos)=>{const i=pos+Math.max(0,index-2);return <button key={id} tabIndex={i===index?0:-1} aria-current={i===index?"date":undefined} onClick={()=>set(i)} style={{transform:"translateX("+((i-index)*106)+"%) scale("+(index===i?1:.87)+")",filter:index===i?"none":"blur(1.6px)",opacity:index===i?1:.62}}><small>{new Date(id+"T12:00:00").toLocaleDateString(undefined,{weekday:"short"})}</small><strong><Roll value={v}/></strong> kept</button>})}
  </div></section>
 }
 

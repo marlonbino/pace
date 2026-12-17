@@ -766,3 +766,39 @@ textarea.field {
 .device .mast button:has(.profilePic){border-radius:50%}
 .portrait{font-size:22px;font-weight:600}
 .device .score .numbers button:disabled{opacity:.8}
+
+.pageSteps{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--border);margin-top:7px;gap:4px;color:var(--muted-foreground);font-size:13px;font-variant-numeric:tabular-nums}
+.pageSteps button{display:inline-flex;align-items:center;justify-content:center;min-width:55px;min-height:44px;font-weight:500;color:var(--accent);gap:2px}
+.pageSteps button:disabled{color:var(--muted-foreground);opacity:.55}
+.pageSteps span{white-space:nowrap}
+.rangeBox{display:grid;gap:11px;min-width:0}
+.rangeBox small{color:var(--muted-foreground);font-size:13px}
+.rangeBox input,.rangeBox select{background:var(--card);color:var(--foreground)}
+.studio .periods button{font-size:13px;padding-inline:0;white-space:nowrap}
+.pane .entry.logItem{margin:0;padding:0;border-top:1px solid var(--border)}
+.logLine{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:8px;min-height:48px;font-size:13px}
+.logLine time{font-size:12px;color:var(--muted-foreground);font-variant-numeric:tabular-nums;white-space:nowrap}
+.logLine strong,.answerLine strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.logLine span{font-size:12px;color:var(--muted-foreground)}
+.logLine [data-result=kept]{color:var(--accent)}
+.logLine button{min-height:44px;color:var(--accent);font-weight:500}
+.logEdit{padding:10px 12px 14px;margin-bottom:8px;background:var(--muted);border-radius:12px;overflow-wrap:anywhere}
+.logEdit .twin button:last-child{border:1px solid var(--border);background:var(--card)}
+.answerLine{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border)}
+.answerLine small{display:block;color:var(--muted-foreground)}
+.answerLine button{font-size:13px;font-weight:500;min-height:42px;border-radius:11px;padding:0 10px;background:var(--muted)}
+.answerLine button:first-of-type{background:var(--foreground);color:var(--background)}
+.pane.review .pickList{max-height:none}
+.pane.review .pickList label.entry{min-height:44px}
+.pane.review .pickList input{width:20px;height:20px}
+.pane .reminderLine{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:11px 0;margin:0;min-height:49px}
+.reminderLine strong{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.reminderLine small{color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+@media(max-width:380px){
+ .logLine{grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px;row-gap:0;padding:5px 0}
+ .logLine time{grid-column:1;grid-row:2}
+ .logLine strong{grid-column:1;grid-row:1;font-size:14px}
+ .logLine span,.logLine button{grid-row:1/3}
+ .studio .periods button{font-size:12px}
+ .rangeBox .field{font-size:14px;padding-inline:6px}
+}

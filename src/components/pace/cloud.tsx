@@ -242,11 +242,11 @@ export function AccountPanel({cloud}:{cloud:ReturnType<typeof useCloud>}){
  <button className="chip" disabled={busy} onClick={()=>confirm("Replace the online copy with this device?")&&void sync("local")}>Keep this device</button>
  {conflict.document&&<button className="chip" disabled={busy} onClick={()=>confirm("Replace this workspace with the online copy?")&&void sync("cloud")}>Restore cloud copy</button>}
  </div>:<button disabled={busy} className="chip" onClick={()=>void sync()}>Sync now</button>}
- {account&&!expired&&!conflict&&<><p>Save a restore point manually. Pace keeps the last four distinct versions.</p>
+ {account&&!expired&&!conflict&&<><p>Pace keeps your two latest saved versions. Saving a third replaces the oldest. Automatic sync leaves these backups alone.</p>
  <button className="chip" disabled={busy} onClick={cloud.backup}>Save backup</button>
  <details className="mt-3 text-sm" onToggle={e=>{if(e.currentTarget.open)history()}}>
    <summary>Previous backups</summary>
-   {versions.map(v=><button key={v.revision} disabled={busy} className="block py-3" onClick={()=>recover(Number(v.revision))}>Restore v{v.revision} · {new Date(v.saved_at!).toLocaleString()}</button>)}
+   {versions.slice(0,2).map(v=><button key={v.revision} disabled={busy} className="block py-3" onClick={()=>recover(Number(v.revision))}>Restore v{v.revision} · {new Date(v.saved_at!).toLocaleString()}</button>)}
  </details></>}
  </section>
 }

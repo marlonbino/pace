@@ -134,15 +134,20 @@ export async function cloud(req:Request){
  }
  if(action==="backup"){
   if(!Number.isSafeInteger(body.revision))return reply({error:"Sync first."},400)
-  const [saved]=await sql`update pace_backups set history=case when history @> jsonb_build_array(jsonb_build_object('revision',revision)) then history else jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',now(),'document',document)) || (history - 3) end where owner_id=${user.id} and revision=${body.revision} returning revision`
+  const [saved]=await sql`update pace_backups set history=
+   (select coalesce(jsonb_agg(entry order by pos),'[]'::jsonb)
+    from jsonb_array_elements(case when history->0->>'revision'=revision::text then history
+      else jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',now(),'document',document)) || history end)
+    with ordinality as h(entry,pos) where pos<=2)
+   where owner_id=${user.id} and revision=${body.revision} returning revision`
   return saved?reply(saved):reply({error:"Sync your latest changes first."},409)
  }
  if(action==="history"){
-  const rows=await sql`select item->>'revision' as revision,item->>'saved_at' as saved_at from pace_backups cross join lateral jsonb_array_elements(history) as item where owner_id=${user.id} order by (item->>'revision')::bigint desc limit 4`
+  const rows=await sql`select item->>'revision' as revision,item->>'saved_at' as saved_at from pace_backups cross join lateral jsonb_array_elements(history) with ordinality as h(item,pos) where pos<=2 and owner_id=${user.id} order by (item->>'revision')::bigint desc limit 2`
   return reply(rows)
  }
  if(action==="version"&&Number.isSafeInteger(body.revision)){
-  const [row]=await sql`select item->'document' as document from pace_backups cross join lateral jsonb_array_elements(history) as item where owner_id=${user.id} and item->>'revision'=${String(body.revision)}`
+  const [row]=await sql`select item->'document' as document from pace_backups cross join lateral jsonb_array_elements(history) with ordinality as h(item,pos) where pos<=2 and owner_id=${user.id} and item->>'revision'=${String(body.revision)}`
   return row?reply(row):reply({error:"Version no longer available."},404)
  }
  if(action==="read"){
