@@ -143,7 +143,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.5.2",
+    version: import.meta.env.VITE_PACE_VERSION || "1.0.0",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -745,6 +745,7 @@ function You({
       <h1 className="text-2xl font-medium tracking-tight">{data.displayName}</h1>
       <Fan selected={data.avatar} choose={avatar=>commit({...data,avatar})}/>
       <AccountPanel cloud={cloud}/>
+      <Updates data={data}/>
       <label className="mt-8 block">
         <span className="mb-2 block text-sm font-medium">Name</span>
         <input
@@ -799,6 +800,9 @@ function You({
                   notify("That file is not a Pace backup.")
                   return
                 }
+                if(!Array.isArray(body.routines)||!Array.isArray(body.events)||!Array.isArray(body.extras)){notify("Incomplete backup. No changes made.");return}
+                if(!window.confirm("Import "+body.routines.length+" routines, "+body.extras.length+" other targets and "+body.events.length+" events? This replaces this workspace"+(cloud.account?" and syncs it to your account":"")+"."))return
+                try{localStorage.setItem("pace.beforeImport."+(cloud.account?.id??"guest"),JSON.stringify(data))}catch{notify("Free up space before importing.");return}
                 commit(armPace({ ...parsePace(body), onboarded: true, live: true }))
                 notify("Backup restored on this device.")
               } catch {
@@ -815,10 +819,10 @@ function You({
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
       </Button>
-      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
+
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.5.2"} · Backup format 3</p>
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "1.0.0"} · Backup format 3</p>
 
     </div>
   )
@@ -1635,4 +1639,47 @@ function Ledger({balance,target,history,update,goal}:{goal?:Extra;balance:number
  <span>{money(t.total)}</span></div>)}
  {history.length>3&&<button className="linkish py-3" onClick={()=>setAll(!all)}>{all?"Show less":"See all transactions"}</button>}
  </div>
+}
+
+function Updates({data}:{data:PaceData}){
+ const [message,setMessage]=useState("")
+ const [busy,setBusy]=useState(false)
+ const [available,setAvailable]=useState("")
+ const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
+ const current=import.meta.env.VITE_PACE_VERSION||"1.0.0"
+ async function check(){
+  setAvailable("")
+  if(!navigator.onLine){setMessage("Offline. Connect to check for updates.");return}
+  setBusy(true)
+  try{
+   const response=await fetch("https://api.github.com/repos/marlonbino/pace/releases/latest",{credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(12000)})
+   if(!response.ok)throw Error()
+   const result=await response.json()
+   const tag=String(result.tag_name)
+   if(!/^v\d+\.\d+\.\d+$/.test(tag)||result.draft||result.prerelease||!result.assets?.some((a:{name:string})=>a.name==="Pace.apk"))throw Error()
+   const next=tag.slice(1).split(".").map(Number)
+   const old=current.split(".").map(Number)
+   const changed=next.findIndex((v,i)=>v!==old[i])
+   if(changed!==-1&&next[changed]>old[changed]){
+     setMessage("Pace "+tag.slice(1)+" is available.")
+     setAvailable(tag)
+   }else{
+     setMessage(mobile?"You’re up to date.":"Latest Android version · "+tag.slice(1))
+     if(!mobile)setAvailable(tag)
+   }
+  }catch{setMessage("Couldn’t check right now. Try again when online.")}
+  finally{setBusy(false)}
+ }
+ return <section className="my-6">
+ <div className="line"><h2 className="font-medium">Pace {mobile?"Android":"Web"}</h2><span className="text-sm">{current}</span></div>
+ <Button variant="secondary" className="mt-3 w-full" disabled={busy} onClick={check}>{busy?"Checking…":"Check for updates"}</Button>
+ <p role="status" className="my-2 text-sm">{message}</p>
+ {available&&<a className="block rounded-xl bg-foreground py-3 text-center text-background" href={"https://github.com/marlonbino/pace/releases/download/"+available+"/Pace.apk"} target="_blank" rel="noopener noreferrer">{mobile?"Download update":"Download Android app"}</a>}
+ <details className="mt-4 text-sm"><summary className="py-2 font-medium">Moving from Beta 4?</summary>
+ <p>Keep Beta 4 installed. Sync it first, then sign in here with the same email. For an offline transfer, import your exported backup under This device. Compare these counts, balances and dates before removing the old app.</p>
+ <p className="mt-3">{data.routines.length} routines · {data.extras.length} other targets · {data.events.length} events</p>
+ {data.extras.filter(e=>e.goalKind==="money").map(e=><p key={e.id}>{e.name} · {money(e.amount??0)}</p>)}
+ {data.savingName&&<p>{data.savingName} · {money(data.saving)}</p>}
+ <p className="mt-3">After checking your records, enable alerts here and turn off Beta 4 alerts to avoid duplicates.</p></details>
+ </section>
 }

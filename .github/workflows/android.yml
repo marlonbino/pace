@@ -1,4 +1,4 @@
-name: Pace Android beta
+name: Pace Android candidate
 on:
   workflow_dispatch:
   push:
@@ -7,21 +7,6 @@ on:
 permissions:
   contents: read
 jobs:
-  certificates:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check installed beta identities
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
-          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
-          for tag in v0.3.1-beta.4 v0.4.0-beta.6; do
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Pace-beta.apk*' --dir "$tag"
-            (cd "$tag" && sha256sum -c Pace-beta.apk.sha256)
-            "$aapt" dump badging "$tag/Pace-beta.apk" | grep "^package: "
-            "$signer" verify --print-certs "$tag/Pace-beta.apk" | grep 'certificate SHA-256 digest'
-          done
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -41,7 +26,7 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader playwright-core@1.56.1
           node --experimental-strip-types src/lib/schedule.test.ts
           node --experimental-strip-types src/lib/routines.test.ts
-          VITE_PACE_VERSION="0.5.2-beta.$GITHUB_RUN_NUMBER" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          VITE_PACE_VERSION="1.0.0" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
           grep -Fq '.px-6' mobile-dist/assets/*.css
           node mobile/layout.mjs
           npm pkg set dependencies.@capacitor/local-notifications=7
@@ -49,8 +34,10 @@ jobs:
           npx cap sync android
           python3 mobile/chime.py
           python3 mobile/brand.py
-          sed -i -E "s/versionCode [0-9]+/versionCode $((3000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"0.5.2-beta.$GITHUB_RUN_NUMBER\"/" android/app/build.gradle
-          grep -F "0.5.2-beta.$GITHUB_RUN_NUMBER" android/app/build.gradle
+          sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 24/' android/variables.gradle
+          grep 'minSdkVersion = 24' android/variables.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.0.0\"/" android/app/build.gradle
+          grep -F "1.0.0" android/app/build.gradle
           grep -q 'local-notifications' android/capacitor.settings.gradle
       - name: Compile Android release candidate
         run: |
@@ -71,65 +58,15 @@ jobs:
           assert any(item.file_size==len(wav) and apk.read(item)==wav for item in apk.infolist())
           print('Bundled chime matches source')
           PY
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.beta4'"
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='0.5.2-beta.$GITHUB_RUN_NUMBER'"
+          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.app'"
+          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.0.0'"
+          grep -F 'minSdkVersion = 24' ../android/variables.gradle
+          "$(dirname "$aapt")/zipalign" -f -P 16 4 unsigned.apk ../aligned.apk
+          cd ..
+          python3 release/apk.py
+          sha256sum aligned.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-candidate
-          path: dist-apk/unsigned.apk
-  sign:
-    needs: [build, certificates]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: unsigned-candidate
-      - name: Require continuity with the Beta 4
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEYSTORE: ${{ secrets.PACE_ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.PACE_ANDROID_STORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.PACE_ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PACE_ANDROID_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          : "${KEYSTORE:?A persistent signing key is required. No debug fallback.}"
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/pace.jks"' EXIT
-          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/pace.jks"
-          tag=v0.3.1-beta.4
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern Pace-beta.apk --dir previous
-          bin=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
-          "$bin/zipalign" -p -f 4 unsigned.apk aligned.apk
-          "$bin/apksigner" sign --ks "$RUNNER_TEMP/pace.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out Pace-beta.apk aligned.apk
-          for file in previous/Pace-beta.apk Pace-beta.apk; do
-            "$bin/apksigner" verify --print-certs "$file" | grep 'certificate SHA-256 digest' > "$file.cert"
-            "$bin/aapt" dump badging "$file" | grep '^package: ' > "$file.info"
-          done
-          grep -Fq 'e3fbefb85cd072b62a9cd3579c1bb240685f6edd6acecb9039e06b2c4e4254fd' Pace-beta.apk.cert
-          diff previous/Pace-beta.apk.cert Pace-beta.apk.cert
-          test "$(cut -d"'" -f2 previous/Pace-beta.apk.info)" = "$(cut -d"'" -f2 Pace-beta.apk.info)"
-          test "$(cut -d"'" -f4 Pace-beta.apk.info)" -gt 3004
-          test "$(cut -d"'" -f4 Pace-beta.apk.info)" -eq "$((3000+GITHUB_RUN_NUMBER))"
-          sha256sum Pace-beta.apk > Pace-beta.apk.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-update
-          path: |
-            Pace-beta.apk
-            Pace-beta.apk.sha256
-  publish:
-    needs: sign
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: verified-update
-      - run: |
-          sha256sum -c Pace-beta.apk.sha256
-          gh release create "v0.5.2-beta.$GITHUB_RUN_NUMBER" Pace-beta.apk Pace-beta.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Pace 0.5.2-beta.$GITHUB_RUN_NUMBER" --notes "Updated branding and interactions. Package identity and signing certificate checked against Beta 4."
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: pace-aligned
+          path: aligned.apk
+          retention-days: 14
