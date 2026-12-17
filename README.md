@@ -42,4 +42,6 @@ Personal records stay in this browser unless someone is signed in. A signed-in c
 
 ## Android
 
-This tree has no Android project. Building an APK needs the Android SDK, which is not part of `npm install`.
+[Download the Android beta](https://github.com/marlonbino/pace/releases/tag/android-beta-1). The first build uses a temporary debug signature. Export data before changing builds. Local data does not sync. Enabling Android notifications schedules up to 128 upcoming reminders over seven days. Reopen regularly to replenish them. Device power management can delay alerts.
+
+The Android workflow builds a standalone Vite bundle using the Pace UI, creates a Capacitor project on the runner, runs both scheduler suites, assembles the APK and verifies the signature and SHA-256 before publishing a prerelease. For stable distribution configure durable release signing separately. The calendar was added on web after beta 1.

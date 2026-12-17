@@ -1,3 +1,4 @@
+import { Month } from "./month"
 import * as Dialog from "@radix-ui/react-dialog"
 import {
   Bell,
@@ -895,6 +896,7 @@ function You({
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
       </Button>
+      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-1/Pace-beta.apk">Download Pace for Android · local beta</a>}
       <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>
         Preview a reminder
       </Button>
@@ -1067,13 +1069,8 @@ function SheetBody(props: {
   }
   if (sheet.kind === "agenda") {
     return (
-      <SheetFrame titleId={props.titleId} title="Agenda" description="Each routine keeps its own next time.">
-        {data.routines.map((routine) => (
-          <p key={routine.id} className="border-t border-border py-3 text-sm first:border-t-0">
-            {routine.name} · {routine.dueAt ? new Date(routine.dueAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Not armed"}
-          </p>
-        ))}
-        {data.routines.length === 0 && <p className="text-sm text-muted-foreground">No routines yet.</p>}
+      <SheetFrame titleId={props.titleId} title="Agenda" description="Recorded activity and scheduled reminders. Rolling routines show the next reminder only.">
+        <Month data={data}/>
       </SheetFrame>
     )
   }
