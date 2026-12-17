@@ -1,3 +1,4 @@
+import {QRCodeSVG} from "qrcode.react"
 import {useEffect,useRef,useState} from "react"
 import {armPace,parsePace,type PaceData} from "@/lib/pace"
 import {storageKey} from "@/lib/schedule"
@@ -131,10 +132,18 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
    setStatus("Restored locally · sync pending")
   })
  }
- function login(action:string,email:string,password:string){
+ const [pending,setPending]=useState<{challenge:string;seed?:string;recovery?:string;email:string}|null>(null)
+ const [reset,setReset]=useState("")
+ function cancel(){setPending(null);setReset("");setStatus("Saved on this device")}
+ function login(action:string,email:string,password:string,code=""){
   void run(async()=>{
+   if(action==="verify"&&pending)email=pending.email
    if(account&&email.toLowerCase()!==account.email.toLowerCase())throw Error("Use the same email or sign out first.")
-   const a:Account=await api(action,null,{email,password})
+   const a=await api(action,null,{email,password,code,otp:code,protocol:2,challenge:pending?.challenge})
+   if(action==="forgot"){setReset(email);setStatus("If this email is registered, check your inbox for a reset code.");return}
+   if(action==="reset"){setReset("");setStatus("Password changed. Sign in with your new password and authenticator.");return}
+   if(a.challenge){setPending(a);setStatus(a.seed?"Set up your authenticator":"Enter your current authenticator code");return}
+   if(!a.id||!a.email)throw Error("Sign in again.")
    const b:Backup=await api("read",a)
    const cached=localStorage.getItem(storageKey(a.id))
    if(!cached){
@@ -158,24 +167,58 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
    location.reload()
   })
  }
- return {account,status,expired,busy,login,logout,sync,conflict,versions,history,recover}
+ return {account,status,expired,busy,login,logout,sync,conflict,versions,history,recover,pending,cancel,reset}
 }
 export function AccountPanel({cloud}:{cloud:ReturnType<typeof useCloud>}){
- const {account,status,expired,busy,login,logout,sync,conflict,versions,history,recover}=cloud
+ const {account,status,expired,busy,login,logout,sync,conflict,versions,history,recover,pending,cancel,reset}=cloud
  const [register,setRegister]=useState(false)
+ const [forgot,setForgot]=useState(false)
+ const [recovery,setRecovery]=useState(false)
+ const seed=pending?.seed
+ const back=()=>{setForgot(false);setRegister(false);setRecovery(false);cancel()}
  return <section className="my-6 border-y border-border py-5">
  <h2 className="font-medium">Account &amp; backup</h2>
  {account&&<p className="mt-2 break-all">{account.email}</p>}
  <p aria-live="polite" className="my-2 text-sm text-muted-foreground">{busy?"Connecting…":status}</p>
- {(!account||expired)?<form className="grid gap-3" onSubmit={e=>{
+ {(!account||expired)?pending?<form key={pending.challenge} className="grid gap-3" onSubmit={e=>{
+   e.preventDefault()
+   login("verify",pending.email,"",String(new FormData(e.currentTarget).get("code")).trim())
+ }}>
+ {seed&&<>
+   <p className="text-sm">Scan this QR code with your authenticator app. On the same phone, enter the setup key manually and choose time-based codes.</p>
+   <div className="mx-auto rounded-xl bg-white p-3"><QRCodeSVG size={172} value={"otpauth://totp/Pace:"+encodeURIComponent(pending.email)+"?secret="+seed+"&issuer=Pace&algorithm=SHA1&digits=6&period=30"}/></div>
+   <small>Setup key</small><code data-setup-key className="break-all select-all text-sm">{seed}</code>
+   <p className="text-sm">Save this recovery code separately. Use it with your password if you lose the authenticator.</p>
+   <code className="break-all select-all text-sm">{pending.recovery}</code>
+   <label className="text-sm"><input type="checkbox" required/> I saved my recovery code</label>
+ </>}
+ {recovery&&!seed?<input className="field" name="code" required placeholder="Recovery code" autoComplete="off" pattern="[a-fA-F0-9]{32}"/>:
+ <input key="six" className="field text-center tracking-widest" name="code" aria-label="Authenticator code" placeholder="000000" required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="one-time-code"/>}
+ <button className="rounded-xl bg-foreground py-3 text-background" disabled={busy}>Verify</button>
+ {!seed&&<button type="button" onClick={()=>setRecovery(!recovery)}>{recovery?"Use authenticator":"Use recovery code"}</button>}
+ <button type="button" onClick={back}>Back to sign in</button>
+ </form>:forgot||reset?<form key={reset||"forgot"} className="grid gap-3" onSubmit={e=>{
+  e.preventDefault()
+  const d=new FormData(e.currentTarget)
+  if(reset)setForgot(false)
+  login(reset?"reset":"forgot",reset||String(d.get("email")).trim(),String(d.get("password")||""),String(d.get("otp")||""))
+ }}>
+ {reset?<><p className="text-sm">Enter the email code for {reset}. Your authenticator stays enabled.</p>
+ <input className="field" required inputMode="numeric" pattern="[0-9]{6}" name="otp" autoComplete="one-time-code" placeholder="Email code"/>
+ <input className="field" required name="password" type="password" minLength={10} maxLength={128} autoComplete="new-password" placeholder="New password · 10+ characters"/></>:
+ <input className="field" required name="email" type="email" placeholder="Account email" defaultValue={account?.email} autoComplete="email"/>}
+ <button disabled={busy} className="rounded-xl bg-foreground py-3 text-background">{reset?"Reset password":"Send reset code"}</button>
+ <button type="button" onClick={back}>Back to sign in</button>
+ </form>:<form key="credentials" className="grid gap-3" onSubmit={e=>{
   e.preventDefault()
   const form=new FormData(e.currentTarget)
   login(register?"register":"login",String(form.get("email")).trim(),String(form.get("password")))
  }}>
- <p className="text-sm">Sign-in is optional. Work offline. While Pace is open, your account syncs automatically when online. A new account backs up this workspace. Signing in restores an existing account separately.</p>
+ <p className="text-sm">Sign-in is optional. Use your Pace email and password, then your six-digit authenticator code. Your backup syncs automatically when Pace is open and online.</p>
  <input required className="field" type="email" name="email" aria-label="Email" placeholder="Email address" defaultValue={account?.email} autoComplete="email"/>
  <input required className="field" name="password" type="password" minLength={10} maxLength={128} aria-label="Password" placeholder="Password · 10 or more characters" autoComplete={register?"new-password":"current-password"}/>
  <button className="rounded-xl bg-foreground py-3 text-background" disabled={busy}>{register?"Create account & back up":"Sign in"}</button>
+ {!register&&<button type="button" onClick={()=>setForgot(true)}>Forgot password?</button>}
  {!account&&<button type="button" className="py-2 underline" onClick={()=>setRegister(!register)}>{register?"Already registered? Sign in":"Create a Pace account"}</button>}
  </form>:conflict?<div className="grid gap-3">
  <p>Cloud copy · {conflict.saved_at?new Date(conflict.saved_at).toLocaleString():"empty"}. Export this device’s copy below before choosing.</p>

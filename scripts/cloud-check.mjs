@@ -1,14 +1,15 @@
+import {TOTP,Secret} from "otpauth"
 import assert from "node:assert/strict"
 import {randomUUID} from "node:crypto"
 const site="https://pace-sigma-ten.vercel.app"
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
 const email=()=>"pace-qa-"+randomUUID()+"@example.com"
 async function call(action,data={},session={},status=200){
- const res=await fetch(site+"/api/cloud",{method:"POST",headers:{origin:session.web?site:"https://localhost","content-type":"application/json",...(session.cookie?{cookie:session.cookie}:{}),...(session.token?{authorization:"Bearer "+session.token}:{})},body:JSON.stringify({action, ...data})})
+ const res=await fetch(site+"/api/cloud",{method:"POST",headers:{origin:session.web?site:"https://localhost","content-type":"application/json",...(session.cookie?{cookie:session.cookie}:{}),...(session.token?{authorization:"Bearer "+session.token}:{})},body:JSON.stringify({action,protocol:2,...data})})
  const obj=await res.json().catch(()=>({}))
  if(res.status!==status)throw Error(action+" "+res.status+" "+(obj.code||obj.error||""))
  if(!session.web)assert.equal(res.headers.get("access-control-allow-origin"),"https://localhost")
- if(session.web&&action==="login")obj.cookie=res.headers.get("set-cookie")?.split(";")[0]
+ if(session.web&&action==="verify"&&res.ok)obj.cookie=res.headers.get("set-cookie")?.split(";")[0]
  return obj
 }
 for(let n=0;n<40;n++){
@@ -18,16 +19,29 @@ for(let n=0;n<40;n++){
  await pause(4000)
 }
 const a={email:email(),password:randomUUID()}
-const phone=await call("register",a)
+const totp=seed=>new TOTP({secret:Secret.fromBase32(seed)})
+const begin=await call("register",a)
+assert.ok(begin.seed&&!begin.token&&begin.recovery)
+const gen=totp(begin.seed)
+const code=gen.generate()
+await call("verify",{challenge:begin.challenge,code:"invalid"},{},400)
+const phone=await call("verify",{challenge:begin.challenge,code})
 assert.ok(phone.token)
-const web={...await call("login",a,{web:true}),web:true}
+const login=await call("login",a,{web:true})
+assert.ok(!login.seed&&!login.token&&login.challenge)
+await call("verify",{challenge:login.challenge,code},{web:true},409)
+while(gen.generate()===code)await pause(600)
+const web={...await call("verify",{challenge:login.challenge,code:gen.generate()},{web:true}),web:true}
+console.log("Mandatory enrollment, invalid code rejection, replay prevention and web authenticator verified")
 assert.ok(web.cookie)
 assert.equal(web.id,phone.id)
 const owner=phone.id
 await call("save",{owner,revision:0,document:{routines:[],events:[],displayName:"QA"}},phone)
 assert.equal((await call("read",{owner},web)).document.displayName,"QA")
 await call("save",{owner,revision:0,document:{routines:[],events:[]}},phone,409)
-const other=await call("register",{email:email(),password:randomUUID()})
+const second={email:email(),password:randomUUID()}
+const setup=await call("register",second)
+const other=await call("verify",{challenge:setup.challenge,code:totp(setup.seed).generate()})
 await call("read",{owner},other,401)
 assert.equal((await call("read",{owner:other.id},other)).revision,0)
 for(let revision=1;revision<=6;revision++){
@@ -40,6 +54,12 @@ await call("version",{owner,revision:1},web,404)
 await call("history",{owner},other,401)
 await call("version",{owner,revision:5},other,401)
 console.log("History retention, recovery and isolation passed")
-for(const session of [phone,web,other])await call("logout",{},session)
+const lost=await call("login",second)
+const rotate=await call("verify",{challenge:lost.challenge,code:setup.recovery})
+assert.ok(rotate.seed&&!rotate.token)
+const replacement=await call("verify",{challenge:rotate.challenge,code:totp(rotate.seed).generate()})
+await call("read",{owner:other.id},other,401)
+console.log("Authenticator replacement and old session revocation passed")
+for(const session of [phone,web,replacement])await call("logout",{},session)
 await call("read",{owner},phone,401)
 console.log("Cross-device, isolation, conflict and logout checks passed")

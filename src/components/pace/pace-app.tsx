@@ -140,7 +140,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.4.0",
+    version: import.meta.env.VITE_PACE_VERSION || "0.4.1",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -539,7 +539,7 @@ function Today({
           {!resume&&<button onClick={onSnooze}><ClockIcon size={16}/>Snooze</button>}
           <button aria-label="More reminder actions" onClick={onMore}><Ellipsis size={18}/></button>
         </div></>:<><h2 className="heroTitle">No reminders yet</h2><p className="text-sm">What would you like to remember?</p>
-          <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create a target</button></div></>}
+          <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create target</button></div></>}
       </section>
       <RhythmStrip data={data} onOpen={onRhythm}/>
 
@@ -860,7 +860,7 @@ function You({
       {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.4.0"} · Backup format 3</p>
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.4.1"} · Backup format 3</p>
 
     </div>
   )

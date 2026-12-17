@@ -1,3 +1,5 @@
+import {TOTP,Secret} from "otpauth"
+let gen,last
 import {chromium} from 'playwright-core'
 import {randomUUID} from 'node:crypto'
 const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']})
@@ -13,7 +15,17 @@ async function session(register){
  if(register)await click('Create a Pace account')
  await page.getByPlaceholder('Email address').fill(email)
  await page.getByLabel('Password',{exact:true}).fill(pass)
- await Promise.all([page.waitForEvent('domcontentloaded'),click(register?'Create account & back up':'Sign in')])
+ await click(register?'Create account & back up':'Sign in')
+ if(register){
+   const seed=await page.locator('[data-setup-key]').textContent()
+   gen=new TOTP({secret:Secret.fromBase32(seed)})
+   await page.getByLabel("I saved my recovery code").check()
+ }
+ await page.getByLabel("Authenticator code").waitFor()
+ while(gen.generate()===last)await new Promise(r=>setTimeout(r,600))
+ last=gen.generate()
+ await page.getByLabel("Authenticator code").fill(last)
+ await Promise.all([page.waitForEvent('domcontentloaded'),click("Verify")])
  await click('You')
  await page.getByText('Sign out',{exact:true}).waitFor()
  return page
