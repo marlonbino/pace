@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { loadPaceState, syncPaceState } from "@/lib/pace.functions"
+import { loadPrivatePace, savePrivatePace } from "@/lib/pace.functions"
 import {
-  applySnapshot,
   armPace,
   initialData,
   loadPace,
+  parsePace,
   savePace,
   tick,
-  toSnapshot,
   zoneDate,
   zoneMinutes,
   type PaceData,
 } from "@/lib/pace"
 
-export function usePace() {
+export function usePace(userId: string | null, authReady: boolean) {
   const [data, setData] = useState<PaceData>(initialData)
   const [playing, setPlaying] = useState(false)
   const [now, setNow] = useState<number | null>(null)
@@ -21,27 +20,20 @@ export function usePace() {
   const dataRef = useRef(data)
   const playRef = useRef(0)
   const tweenRef = useRef(0)
-  const rev = useRef(0)
+  const userRef = useRef(userId)
+  userRef.current = userId
   dataRef.current = data
 
   const commit = useCallback((next: PaceData, save = true) => {
     dataRef.current = next
     setData(next)
     if (!save || next.routineDueAt <= 0) return
-    savePace(next)
-    rev.current += 1
-    const mine = rev.current
-    void syncPaceState({ data: toSnapshot(next) })
-      .then((remote) => {
-        if (!remote || mine !== rev.current) return
-        const merged = applySnapshot({ ...dataRef.current, live: true }, remote)
-        dataRef.current = merged
-        setData(merged)
-        savePace(merged)
-      })
-      .catch(() => {
-        /* this browser still has the promise; the database catches up next time */
-      })
+    savePace(next, userRef.current)
+    const id = userRef.current
+    if (!id) return
+    void savePrivatePace({ data: next }).catch(() => {
+      /* this device still has the record */
+    })
   }, [])
 
   const stopMotion = useCallback(() => {
@@ -51,34 +43,38 @@ export function usePace() {
   }, [])
 
   useEffect(() => {
+    if (!authReady) return
     let cancel = false
-    const local = armPace(loadPace() ?? initialData)
+    const stored = loadPace(userId)
+    const local = armPace({
+      ...(stored ?? { ...initialData, onboarded: false }),
+      live: true,
+    })
     dataRef.current = local
     setData(local)
     setNow(zoneMinutes(new Date(), local.timeZone))
     setDateLabel(zoneDate(new Date(), local.timeZone))
-    void loadPaceState()
+    if (!userId || stored) return
+    void loadPrivatePace()
       .then((remote) => {
-        if (cancel || rev.current > 0) return
-        if (!remote) {
-          void syncPaceState({ data: toSnapshot(local) }).catch(() => undefined)
-          return
-        }
-        const next = applySnapshot(local, remote)
+        if (cancel || !remote || typeof remote !== "object") return
+        const next = armPace({ ...parsePace(remote as PaceData), live: true })
         dataRef.current = next
         setData(next)
-        savePace(next)
+        savePace(next, userId)
       })
       .catch(() => undefined)
     return () => {
       cancel = true
     }
-  }, [])
+  }, [authReady, userId])
 
   useEffect(() => {
     const id = window.setInterval(() => {
       const nowMs = Date.now()
-      setNow(zoneMinutes(new Date(nowMs), dataRef.current.timeZone))
+      const zone = dataRef.current.timeZone
+      setNow(zoneMinutes(new Date(nowMs), zone))
+      setDateLabel(zoneDate(new Date(nowMs), zone))
       setData((d) => {
         const next = tick(d, nowMs)
         dataRef.current = next
@@ -86,7 +82,7 @@ export function usePace() {
       })
     }, 1000)
     const save = () => {
-      if (dataRef.current.routineDueAt > 0) savePace(dataRef.current)
+      if (dataRef.current.routineDueAt > 0) savePace(dataRef.current, userRef.current)
     }
     window.addEventListener("pagehide", save)
     return () => {

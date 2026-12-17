@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start"
+import { authMiddleware } from "@/lib/auth/middleware"
 import { getSql } from "@/lib/db"
-import type { Extra, PaceEvent, PaceSnapshot, Task } from "@/lib/pace"
+import type { Extra, PaceData, PaceEvent, PaceSnapshot, Task } from "@/lib/pace"
 
 type StateRow = {
   activity_name: string
@@ -146,62 +147,43 @@ async function readSnapshot(): Promise<PaceSnapshot | null> {
   return rowToSnapshot(rows[0], events)
 }
 
+/** Retired. The shared row is no longer read into a personal workspace. */
 export const loadPaceState = createServerFn({ method: "GET" }).handler(async () => {
-  return readSnapshot()
+  return null
 })
 
+/** Retired. Personal records must not be written into the shared demo row. */
 export const syncPaceState = createServerFn({ method: "POST" })
-  .validator((input: unknown) => {
-    if (!input || typeof input !== "object") throw new Error("Missing pace state")
-    return cleanSnapshot(input as PaceSnapshot)
+  .validator((input: unknown) => input)
+  .handler(async () => {
+    return null
   })
-  .handler(async ({ data }) => {
+
+export const loadPrivatePace = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
     const sql = await getSql()
-    const tasks = JSON.stringify(data.tasks)
-    const extras = JSON.stringify(data.extras)
+    const rows = await sql<{ payload: PaceData }>`select payload from pace_private where user_id = ${context.userId}`
+    return rows[0]?.payload ?? null
+  })
+
+export const savePrivatePace = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => {
+    if (!input || typeof input !== "object" || !("data" in input)) throw new Error("Missing pace")
+    const data = (input as { data: unknown }).data
+    if (!data || typeof data !== "object") throw new Error("Missing pace")
+    const encoded = JSON.stringify(data)
+    if (encoded.length > 500_000) throw new Error("Pace record is too large")
+    return JSON.parse(encoded) as PaceData
+  })
+  .handler(async ({ data, context }) => {
+    const sql = await getSql()
+    const payload = JSON.stringify(data)
     await sql`
-      insert into pace_state (
-        id, activity_name, interval_min, routine_due_at, water_due_at, book_due_at,
-        paused, paused_remaining_ms, saving, saving_target, saving_name, project_name,
-        project_days, tasks, extras, prompted_key
-      ) values (
-        1, ${data.activityName}, ${data.interval}, ${data.routineDueAt}, ${data.waterDueAt}, ${data.bookDueAt},
-        ${data.paused}, ${data.pausedRemainingMs}, ${data.saving}, ${data.savingTarget}, ${data.savingName}, ${data.projectName},
-        ${data.projectDays}, ${tasks}::jsonb, ${extras}::jsonb, ${data.promptedKey}
-      )
-      on conflict (id) do update set
-        activity_name = excluded.activity_name,
-        interval_min = excluded.interval_min,
-        routine_due_at = excluded.routine_due_at,
-        water_due_at = excluded.water_due_at,
-        book_due_at = excluded.book_due_at,
-        paused = excluded.paused,
-        paused_remaining_ms = excluded.paused_remaining_ms,
-        saving = excluded.saving,
-        saving_target = excluded.saving_target,
-        saving_name = excluded.saving_name,
-        project_name = excluded.project_name,
-        project_days = excluded.project_days,
-        tasks = excluded.tasks,
-        extras = excluded.extras,
-        prompted_key = excluded.prompted_key,
-        updated_at = now()
+      insert into pace_private (user_id, payload)
+      values (${context.userId}, ${payload}::jsonb)
+      on conflict (user_id) do update set payload = excluded.payload, updated_at = now()
     `
-    if (data.events.length) {
-      const payload = JSON.stringify(
-        data.events.map((event) => ({
-          client_id: event.id,
-          kind: event.kind,
-          name: event.name,
-          at_ms: event.at,
-        })),
-      )
-      await sql`
-        insert into pace_events (client_id, kind, name, at_ms)
-        select client_id, kind, name, at_ms
-        from jsonb_to_recordset(${payload}::jsonb) as x(client_id text, kind text, name text, at_ms bigint)
-        on conflict (client_id) do nothing
-      `
-    }
-    return readSnapshot()
+    return { ok: true }
   })

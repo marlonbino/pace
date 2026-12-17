@@ -21,21 +21,26 @@ import { Bar, BarChart, Cell, ResponsiveContainer, XAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Landscape } from "@/components/pace/landscape"
 import { usePace } from "@/components/pace/use-pace"
+import { useCurrentUserState } from "@/lib/auth/use-current-user"
 import {
+  applyRecovery,
   armPace,
   clockTime,
   consistency,
   countdownLabel,
+  emptyPace,
   everyLabel,
   greetingFor,
   initialData,
   keepPromise,
   money,
   parts,
+  parsePace,
   pauseFor,
   pauseRoutine,
   PRESETS,
   promiseList,
+  quietNow,
   rescheduleRoutine,
   sampleMilestones,
   sceneName,
@@ -63,6 +68,7 @@ type Sheet =
   | { kind: "extra"; id: string }
   | { kind: "reminder" }
   | { kind: "daylight" }
+  | { kind: "welcome" }
 
 function Mark() {
   return (
@@ -118,6 +124,21 @@ function windowCopy(start: string, end: string, every: number) {
   return scheduleSummary(minutesOf(start), minutesOf(end), Math.max(1, every), true)
 }
 
+function downloadPace(data: PaceData) {
+  const file = {
+    schema: 2,
+    exportedAt: new Date().toISOString(),
+    data,
+  }
+  const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "pace-backup.json"
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function projectMeta(data: PaceData) {
   const done = data.tasks.filter((task) => task.done).length
   const plan = distributeTasks(data.tasks.length, data.projectDays)
@@ -168,7 +189,9 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
 }
 
 export function PaceApp() {
-  const pace = usePace()
+  const { user, isPending } = useCurrentUserState()
+  const userId = user && !user.isDevFallback ? user.id : null
+  const pace = usePace(userId, !isPending)
   const { data, now, dateLabel, markPrompted } = pace
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const [tab, setTab] = useState<Tab>("today")
@@ -200,6 +223,8 @@ export function PaceApp() {
   useEffect(() => {
     if (data.routineDueAt <= 0 || hero.seconds > 0 || data.promptedKey === dueKey) return
     if (data.paused && hero.id === "routine") return
+    if (data.pausedUntil > Date.now() && hero.id === "routine") return
+    if (now != null && quietNow(data, now)) return
     markPrompted(dueKey)
     if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
@@ -210,7 +235,7 @@ export function PaceApp() {
     }
     if (sheet) setToast(`${hero.name} is due.`)
     else setSheet({ kind: "reminder" })
-  }, [data.routineDueAt, data.paused, data.promptedKey, dueKey, hero.seconds, hero.id, hero.name, sheet, markPrompted])
+  }, [data.routineDueAt, data.paused, data.pausedUntil, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
 
   const rate = consistency(data.doneCount, data.missed)
 
@@ -218,7 +243,12 @@ export function PaceApp() {
     setToast(message)
   }
 
+  useEffect(() => {
+    if (!data.onboarded) setSheet((current) => current ?? { kind: "welcome" })
+  }, [data.onboarded])
+
   function close() {
+    if (sheet?.kind === "daylight") pace.goLive()
     setSheet(null)
   }
 
@@ -338,7 +368,7 @@ export function PaceApp() {
       <div className="device" data-theme={look} ref={setNode}>
         <section className="sky">
           <button type="button" className="sky-hit" aria-label="Preview the day" onClick={() => setSheet({ kind: "daylight" })}>
-            <Landscape minutes={data.preview} />
+            <Landscape minutes={data.live ? (now ?? data.preview) : data.preview} />
           </button>
         </section>
 
@@ -459,7 +489,7 @@ function Today({
         ? "Due now"
         : now == null
           ? everyLabel(hero.every)
-          : `${everyLabel(hero.every)} · due ${clockTime(now + hero.seconds / 60)}`
+          : `${everyLabel(hero.every)} · due ${clockTime(now + hero.seconds / 60, data.hour12)}`
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
   const goalPct = Math.min(100, Math.round((data.saving / data.savingTarget) * 100))
@@ -469,7 +499,7 @@ function Today({
     <div className="px-6 pt-4 pb-6">
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-xl font-medium tracking-tight">
-          {greetingFor(data.preview)}, {data.displayName}
+          {now == null ? "Hello" : greetingFor(now)}, {data.displayName}
         </h1>
         <button type="button" className="shrink-0 text-sm font-medium text-muted-foreground" onClick={onRhythm}>
           {data.doneCount} kept
@@ -503,7 +533,7 @@ function Today({
           {rest.map((item) => (
             <ScheduleRow
               key={item.id}
-              time={now == null ? "" : clockTime(now + item.seconds / 60)}
+              time={now == null ? "" : clockTime(now + item.seconds / 60, data.hour12)}
               title={item.name}
               meta={everyLabel(item.every)}
               remain={countdownLabel(item.seconds)}
@@ -516,12 +546,14 @@ function Today({
       <section className="mt-6">
         <h2 className="text-sm font-medium">Underway</h2>
         <div className="mt-1">
-          <ProgressRow
-            title={data.projectName}
-            meta={projectMeta(data)}
-            value={projectPct}
-            onClick={onProject}
-          />
+          {data.tasks.length > 0 && (
+            <ProgressRow
+              title={data.projectName}
+              meta={projectMeta(data)}
+              value={projectPct}
+              onClick={onProject}
+            />
+          )}
           <ProgressRow
             title={data.savingName}
             meta={`${money(data.saving)} of ${money(data.savingTarget)}`}
@@ -746,6 +778,60 @@ function You({
       <p className="mt-3 text-sm text-pretty text-muted-foreground">
         The landscape follows the clock you choose. Previewing a time of day does not move your reminders.
       </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={cn("chip", data.hour12 && "chip-on")} onClick={() => commit({ ...data, hour12: true })}>
+          12-hour
+        </button>
+        <button type="button" className={cn("chip", !data.hour12 && "chip-on")} onClick={() => commit({ ...data, hour12: false })}>
+          24-hour
+        </button>
+      </div>
+      <h2 className="mt-8 text-base font-medium">Quiet hours</h2>
+      <p className="mt-2 text-sm text-pretty text-muted-foreground">
+        {data.quietStart === data.quietEnd ? "Off. Reminders can arrive at any hour." : "Ordinary reminders wait during these hours."}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={cn("chip", data.quietStart === data.quietEnd && "chip-on")} onClick={() => commit({ ...data, quietStart: 0, quietEnd: 0 })}>
+          Off
+        </button>
+        <button type="button" className={cn("chip", data.quietStart === 22 * 60 && data.quietEnd === 7 * 60 && "chip-on")} onClick={() => commit({ ...data, quietStart: 22 * 60, quietEnd: 7 * 60 })}>
+          10 PM – 7 AM
+        </button>
+      </div>
+      <h2 className="mt-8 text-base font-medium">This device</h2>
+      <p className="mt-2 text-sm text-pretty text-muted-foreground">
+        Your pace stays on this device. A signed-in account keeps a private copy. It is never written into the shared demo.
+      </p>
+      <Button variant="secondary" className="mt-4 w-full" onClick={() => downloadPace(data)}>
+        Export backup
+      </Button>
+      <label className="mt-2 flex h-12 cursor-pointer items-center justify-center rounded-xl border border-border text-sm font-medium">
+        Import backup
+        <input
+          type="file"
+          accept="application/json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ""
+            if (!file) return
+            void file.text().then((text) => {
+              try {
+                const parsed = JSON.parse(text) as { schema?: number; data?: PaceData }
+                const body = parsed && parsed.schema === 2 && parsed.data ? parsed.data : (parsed as unknown as PaceData)
+                if (!body || typeof body !== "object" || typeof body.activityName !== "string") {
+                  notify("That file is not a Pace backup.")
+                  return
+                }
+                commit(armPace({ ...parsePace(body), onboarded: true, live: true }))
+                notify("Backup restored on this device.")
+              } catch {
+                notify("That file could not be read.")
+              }
+            })
+          }}
+        />
+      </label>
       <h2 className="mt-8 text-base font-medium">Alerts</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
         Alerts work while Pace is open or in the background. A closed phone will not ring. That needs the installed app.
@@ -895,10 +981,37 @@ function SheetBody(props: {
 }) {
   const { sheet, data } = props
   const hero = promiseList(data)[0]
+  if (sheet.kind === "welcome") {
+    return (
+      <SheetFrame titleId={props.titleId} title="This pace is yours" description="Nothing here is shared with another person unless you sign in later.">
+        <div className="flex flex-col gap-2">
+          <Button
+            className="w-full"
+            onClick={() => {
+              props.commit(armPace(emptyPace(data.displayName)))
+              props.onClose()
+            }}
+          >
+            Start fresh
+          </Button>
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => {
+              props.commit({ ...data, onboarded: true })
+              props.onClose()
+            }}
+          >
+            Keep the sample
+          </Button>
+        </div>
+      </SheetFrame>
+    )
+  }
   if (sheet.kind === "daylight") {
     return (
       <SheetFrame titleId={props.titleId} title="The day" description="This only changes the landscape.">
-        <p className="text-sm text-muted-foreground">{sceneName(data.preview)} · {clockTime(data.preview)}</p>
+        <p className="text-sm text-muted-foreground">{sceneName(data.preview)} · {clockTime(data.preview, data.hour12)}. Reminders stay on the real clock.</p>
         <input
           className="ruler mt-4"
           type="range"
@@ -987,7 +1100,19 @@ function SheetBody(props: {
     const done = data.tasks.filter((t) => t.done).length
     return (
       <SheetFrame titleId={props.titleId} title={data.projectName} description={`${done} of ${data.tasks.length} milestones`}>
-        <p className="text-sm text-pretty text-muted-foreground">{projectPlan(data)}</p>
+        <p className="mt-3 text-sm text-pretty text-muted-foreground">{projectPlan(data)}</p>
+        {data.tasks.some((task) => !task.done) && (
+          <Button
+            variant="secondary"
+            className="mt-4 w-full"
+            onClick={() => {
+              props.commit({ ...data, tasks: applyRecovery(data.tasks, data.projectDay, data.projectDays) })
+              props.notify("Schedule applied. Finished work stayed put.")
+            }}
+          >
+            Apply schedule
+          </Button>
+        )}
         <div className="mt-4">
           {data.tasks.map((task, i) => (
             <button
@@ -1002,7 +1127,8 @@ function SheetBody(props: {
               }}
             >
               <span className={cn("check", task.done && "on")}>{task.done && <Check className="size-3.5" strokeWidth={2.5} />}</span>
-              <span className={cn(task.done && "text-muted-foreground line-through")}>{task.name}</span>
+              <span className={cn("min-w-0 flex-1", task.done && "text-muted-foreground line-through")}>{task.name}</span>
+              {task.day ? <span className="text-sm text-muted-foreground">Day {task.day}</span> : null}
             </button>
           ))}
         </div>
@@ -1017,7 +1143,7 @@ function SheetBody(props: {
       <SheetFrame titleId={props.titleId} title="New target" description="Choose what you want to track.">
         <Choice title="Recurring" meta="A reminder on a rhythm." onClick={() => props.onChoose("repeat")} />
         <Choice title="Goal" meta="A number to reach." onClick={() => props.onChoose("goal")} />
-        <Choice title="Project" meta="Milestones and a deadline." onClick={() => props.onChoose("project")} />
+        <Choice title="One time" meta="A single reminder, not a rhythm." onClick={() => props.onChoose("once")} />
       </SheetFrame>
     )
   }
@@ -1086,12 +1212,13 @@ function GoalSheet({
   onClose: () => void
 }) {
   const [amount, setAmount] = useState("")
-  const pct = Math.min(100, (data.saving / data.savingTarget) * 100)
+  const pct = data.savingTarget > 0 ? (data.saving / data.savingTarget) * 100 : 0
   return (
-    <SheetFrame titleId={titleId} title={data.savingName} description="What you have set aside this month.">
+    <SheetFrame titleId={titleId} title={data.savingName} description="Adding an amount is not the same as replacing the total.">
       <p className="display text-4xl">{money(data.saving)}</p>
       <p className="mt-2 text-sm text-muted-foreground">
-        of {money(data.savingTarget)} · {money(Math.max(0, data.savingTarget - data.saving))} remaining
+        of {money(data.savingTarget)} · {Math.round(pct)}%
+        {data.saving < data.savingTarget ? ` · ${money(data.savingTarget - data.saving)} remaining` : ""}
       </p>
       <Meter value={pct} />
       <label className="mt-6 block">
@@ -1108,7 +1235,11 @@ function GoalSheet({
               return
             }
             const saving = data.saving + n
-            commit({ ...data, saving })
+            commit({
+              ...data,
+              saving,
+              savingsLog: [{ id: `m-${Date.now().toString(36)}`, delta: n, total: saving, at: Date.now() }, ...data.savingsLog].slice(0, 200),
+            })
             setAmount("")
             if (saving >= data.savingTarget) notify("Goal attained.")
             else notify(`${money(n)} added.`)
@@ -1221,6 +1352,20 @@ function CreateForm({
       notify("Target added.")
       return
     }
+    if (type === "once") {
+      const extra: Extra = {
+        id: `o-${Date.now().toString(36)}`,
+        name: label,
+        type,
+        info: "Once",
+        done: false,
+        dueAt: Date.now() + 60 * 60_000,
+      }
+      commit({ ...data, extras: [extra, ...data.extras] })
+      onClose()
+      notify("Reminder added.")
+      return
+    }
     const dayCount = Number(days)
     const list = milestones.split("\n").map((line) => line.trim()).filter(Boolean)
     if (!list.length || !Number.isFinite(dayCount) || dayCount < 1) {
@@ -1246,7 +1391,9 @@ function CreateForm({
       ? "It shows up under Underway and can be marked done."
       : type === "goal"
         ? "Track an amount. You can mark it attained later."
-        : "One milestone per line."
+        : type === "once"
+          ? "One reminder. It leaves the clock when you finish it."
+          : "One milestone per line."
 
   return (
     <SheetFrame titleId={titleId} title={edit ? "Edit activity" : "New target"} description={description}>
@@ -1258,7 +1405,7 @@ function CreateForm({
       >
         <label className="block">
           <span className="mb-2 block text-sm font-medium">Name</span>
-          <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={type === "goal" ? "Monthly savings" : type === "project" ? "Website redesign" : "Routine check"} />
+          <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={type === "goal" ? "Monthly savings" : type === "project" ? "Website redesign" : type === "once" ? "Call the client" : "Routine check"} />
         </label>
         {type === "repeat" && (
           <>
@@ -1372,7 +1519,8 @@ function ExtraSheet({
               }}
             >
               <span className={cn("check", task.done && "on")}>{task.done && <Check className="size-3.5" strokeWidth={2.5} />}</span>
-              <span className={cn(task.done && "text-muted-foreground line-through")}>{task.name}</span>
+              <span className={cn("min-w-0 flex-1", task.done && "text-muted-foreground line-through")}>{task.name}</span>
+              {task.day ? <span className="text-sm text-muted-foreground">Day {task.day}</span> : null}
             </button>
           ))}
         </div>

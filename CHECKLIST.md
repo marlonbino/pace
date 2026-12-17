@@ -1,0 +1,23 @@
+# Checklist
+
+- [x] Stop writing personal pace into the shared database row
+- [x] Separate local storage per signed-in user id
+- [x] Private table migration for account sync
+- [x] Greeting and live landscape follow real time, not a stuck preview
+- [x] Closing the landscape preview restores now
+- [x] Fixed versus completion-based next due
+- [x] Overnight 24 and 25 occurrence counts
+- [x] Snooze does not move the fixed grid
+- [x] A long gap becomes one missed item, then the next future slot
+- [x] Quiet hours skip the in-app alert
+- [x] Recovery plan can be applied onto milestones
+- [x] Savings can exceed the target
+- [x] One-time reminder type
+- [x] Export and import JSON on this device
+- [x] Schedule unit tests, typecheck, and production build
+- [ ] Weekday picker and excluded dates on the form
+- [ ] Yes/no goals and month archive
+- [ ] Calendar and daily briefing
+- [ ] Account deletion in the product
+- [ ] Two-account test against Neon
+- [ ] Android project and debug APK

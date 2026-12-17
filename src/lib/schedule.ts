@@ -62,6 +62,56 @@ export function recoveryPlan(remainingTasks: number, daysLeft: number) {
   return distributeTasks(remainingTasks, Math.max(1, daysLeft))
 }
 
+export function occurrenceMinutes(startMin: number, endMin: number, everyMin: number, firstAfterInterval: boolean) {
+  const span = windowMinutes(startMin, endMin)
+  const every = Math.max(1, everyMin)
+  const first = firstAfterInterval ? every : 0
+  const times: number[] = []
+  for (let offset = first; offset <= span; offset += every) times.push((startMin + offset) % 1440)
+  return times
+}
+
+/** 0 = Sunday. Overnight work belongs to the day it starts. */
+export function occursOnWeekday(weekday: number, mode: "all" | "weekdays" | "weekends" | number[]) {
+  if (mode === "all") return true
+  if (mode === "weekdays") return weekday >= 1 && weekday <= 5
+  if (mode === "weekends") return weekday === 0 || weekday === 6
+  return mode.includes(weekday)
+}
+
+/** Spread work across the whole span. 6 tasks in 14 days are not all dumped on the first week. */
+export function distributeSpread(count: number, days: number) {
+  const safeDays = Math.max(1, Math.round(days))
+  const safeCount = Math.max(0, Math.round(count))
+  const out = Array.from({ length: safeDays }, () => 0)
+  for (let i = 0; i < safeCount; i += 1) {
+    const index = Math.min(safeDays - 1, Math.floor((i * safeDays) / safeCount))
+    out[index] += 1
+  }
+  return out
+}
+
+export function overCapacityHours(remainingHours: number, availableHours: number) {
+  return Math.max(0, remainingHours - availableHours)
+}
+
+export function duringPause(at: number, pauseUntil: number) {
+  return pauseUntil > 0 && at < pauseUntil
+}
+
+export function inQuietHours(minutes: number, start: number, end: number) {
+  if (start === end) return false
+  const m = ((minutes % 1440) + 1440) % 1440
+  if (start < end) return m >= start && m < end
+  return m >= start || m < end
+}
+
+export function storageKey(userId: string | null) {
+  if (!userId) return "pace.v2.anon"
+  const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80)
+  return safe ? `pace.v2.user.${safe}` : "pace.v2.anon"
+}
+
 export function consistencyRate(kept: number, missed: number, skipped: number) {
   const resolved = kept + missed + skipped
   if (resolved <= 0) return 0
