@@ -381,6 +381,7 @@ review={<Review data={data} commit={pace.commit}/>}
       <Targets
         data={data} commit={pace.commit}
         edit={(id,type)=>setSheet({kind:"create",edit:true,type,id})}
+        create={type=>setSheet({kind:"create",type})}
         onNew={() => setSheet({ kind: "choose" })}
         onActive={() => setSheet({ kind: "options" })}
         onRoutine={(id) => setSheet({ kind: "routine", id })}
@@ -664,8 +665,8 @@ function listPct(list: Task[]) {
   return Math.round((list.filter((t) => t.done).length / list.length) * 100)
 }
 
-function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
- data:PaceData;commit:(next:PaceData)=>void;edit:(id:string,type:TargetType)=>void
+function Targets({data,commit,edit,create,onNew,onRoutine,onProject,onGoal,onExtra}:{
+ create:(type:TargetType)=>void;data:PaceData;commit:(next:PaceData)=>void;edit:(id:string,type:TargetType)=>void
  onNew:()=>void;onRoutine:(id:string)=>void;onProject:()=>void;onGoal:()=>void;onExtra:(id:string)=>void;onActive:()=>void
 }){
  const [query,setQuery]=useState("")
@@ -695,6 +696,10 @@ function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
  ]
  const rank=(id:string)=>data.targetOrder?.indexOf(id)??-1
  rows.sort((a,b)=>rank(a.id)-rank(b.id))
+ if(!rows.length&&!log.length&&!pending.length)return <div className="studio targetPage">
+ <h1>Targets</h1><section className="pane"><h2>What would you like to do?</h2>
+ <p>Choose a starting point. You set the details.</p>
+ {([["repeat","Build a routine","Repeat at an interval, on the days you choose.",<Repeat2/>],["once","Remember something","Pick a date and time for one reminder.",<Bell/>],["goal","Reach a goal","Track savings, a count or a yes/no result.",<Target/>],["project","Finish a project","Spread milestones across your available days.",<Folder/>]] as const).map(([type,title,help,icon])=><button className="entry" key={type} onClick={()=>create(type)}><div className="pair"><span className="itemIcon">{icon}</span><div style={{flex:1}}><strong>{title}</strong><p>{help}</p></div><ChevronRight size={17}/></div></button>)}</section></div>
  const visible=rows.filter(r=>r.title.toLowerCase().includes(q)&&(category==="all"||group(r.id)===category))
  const match=(v:typeof log[number])=>v.name.toLowerCase().includes(q)&&(category==="all"||(v.id.startsWith("x:")?"once":"repeat")===category)
  const history=log.filter(v=>match(v)&&!visible.some(r=>v.id==="x:"+r.id+":"+data.extras.find(e=>e.id===r.id)?.dueAt)&&(state==="done"?v.kind==="kept":v.kind==="missed"))
@@ -702,7 +707,7 @@ function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
  const filtered=!!q||state!=="all"||category!=="all"
  const options=[["all","All"],["todo","To do"],["done","Done"],["pending","Review"],["missed","Missed"],["paused","Paused"]]
  return <div className="studio targetPage">
- <div className="pair"><h1><Decode text="Targets"/></h1><Button onClick={onNew}><Plus size={16}/>New target</Button></div>
+ <div className="pair"><h1><Decode text="Targets"/></h1><Button aria-label="Create a target" onClick={onNew}><Plus size={16}/>New target</Button></div>
  <div className="twin"><input className="field" value={query} placeholder="Search" aria-label="Search targets" onChange={e=>setQuery(e.target.value)}/>
  <select className="field" aria-label="Target type" value={category} onChange={e=>pick(e.target.value)}><option value="all">All types</option><option value="repeat">Routines</option><option value="once">One time</option><option value="project">Projects</option><option value="goal">Goals</option></select></div>
  <div className="targetTabs">{options.map(([key,title])=><button key={key} aria-label={title} aria-pressed={key===state} onClick={()=>{filter(key);more(10)}}>{title} <span>{key==="all"?visible.length:key==="pending"?pending.filter(match).length:visible.filter(r=>status(r.id)===key).length+(key==="done"||key==="missed"?log.filter(v=>match(v)&&v.kind===(key==="done"?"kept":"missed")&&!visible.some(r=>v.id==="x:"+r.id+":"+data.extras.find(e=>e.id===r.id)?.dueAt)).length:0)}</span></button>)}</div>

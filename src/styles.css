@@ -710,7 +710,10 @@ textarea.field {
 .targetPage .rowOpen small{white-space:normal;line-height:1.35}
 .targetPage .rowOpen strong{font-weight:600}
 .targetPage .grip:disabled{opacity:.28}
-.targetPage .tray{height:100%}
+.targetPage .confirmRow{position:relative;background:var(--card);border-top:1px solid var(--border)}
+.pickList{max-height:248px;overflow:auto;overscroll-behavior:contain}
+.pickList input{flex:none}
+.pickList label.entry{display:block;padding:9px 0;margin:0}
 .workNow{margin-top:16px}
 .workNow .entry p{color:var(--accent);font-weight:500}
 .pathway{background:var(--lav);color:var(--foreground);padding:16px;margin:10px 0 18px;border-radius:16px}
