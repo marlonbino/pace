@@ -1,3 +1,5 @@
+import { nextDue, type ScheduleMode } from "@/lib/schedule"
+
 export type Task = { name: string; done: boolean }
 
 export type TargetType = "repeat" | "goal" | "project"
@@ -9,6 +11,12 @@ export type Extra = {
   info: string
   done: boolean
   list?: Task[]
+  every?: number
+  dueAt?: number
+  mode?: ScheduleMode
+  amount?: number
+  target?: number
+  pausedUntil?: number
 }
 
 export type PaceEventKind = "kept" | "snoozed" | "skipped"
@@ -21,6 +29,8 @@ export type PaceEvent = {
 }
 
 export type PromiseId = "routine" | "water" | "book"
+
+export type PaceTheme = "light" | "dark" | "system" | "time"
 
 export type PaceData = {
   preview: number
@@ -48,6 +58,13 @@ export type PaceData = {
   extras: Extra[]
   promptedKey: string
   events: PaceEvent[]
+  scheduleMode: ScheduleMode
+  theme: PaceTheme
+  timeZone: "local" | "Africa/Nairobi"
+  displayName: string
+  projectDay: number
+  snoozeMin: number
+  pausedUntil: number
 }
 
 const SAMPLE = [
@@ -91,12 +108,20 @@ export const initialData: PaceData = {
   extras: [],
   promptedKey: "",
   events: [],
+  scheduleMode: "fixed",
+  theme: "time",
+  timeZone: "local",
+  displayName: "Marlon",
+  projectDay: 3,
+  snoozeMin: 5,
+  pausedUntil: 0,
 }
 
 export const PRESETS = [
   { id: "dawn", label: "Dawn", minutes: 390 },
   { id: "morning", label: "Morning", minutes: 540 },
   { id: "noon", label: "Noon", minutes: 750 },
+  { id: "afternoon", label: "Afternoon", minutes: 960 },
   { id: "sunset", label: "Sunset", minutes: 1080 },
   { id: "night", label: "Night", minutes: 1290 },
 ] as const
@@ -158,7 +183,7 @@ export function withClock(d: PaceData, now = Date.now()): PaceData {
     book,
     doneCount,
     missed,
-    preview: d.live ? nairobiMinutes(new Date(now)) : d.preview,
+    preview: d.live ? zoneMinutes(new Date(now), d.timeZone) : d.preview,
   }
 }
 
@@ -176,21 +201,28 @@ export function armPace(d: PaceData, now = Date.now()): PaceData {
 }
 
 export type PacePromise = {
-  id: PromiseId
+  id: string
   name: string
   every: number
   seconds: number
   dueAt: number
 }
 
+function extraSeconds(extra: Extra, now: number) {
+  if (extra.pausedUntil && extra.pausedUntil > now) return Math.ceil((extra.pausedUntil - now) / 1000)
+  if (!extra.dueAt) return 86_400
+  return remainingSec(extra.dueAt, now)
+}
+
 export function promiseList(d: PaceData, now = Date.now()): PacePromise[] {
   const clock = d.routineDueAt > 0 ? withClock(d, now) : d
+  const routinePaused = (d.pausedUntil > now)
   const items: PacePromise[] = [
     {
       id: "routine",
       name: clock.activityName,
       every: clock.interval,
-      seconds: clock.seconds,
+      seconds: routinePaused ? Math.ceil((d.pausedUntil - now) / 1000) : clock.seconds,
       dueAt: clock.routineDueAt,
     },
     {
@@ -208,6 +240,16 @@ export function promiseList(d: PaceData, now = Date.now()): PacePromise[] {
       dueAt: clock.bookDueAt,
     },
   ]
+  for (const extra of d.extras) {
+    if (extra.type !== "repeat") continue
+    items.push({
+      id: extra.id,
+      name: extra.name,
+      every: extra.every ?? 30,
+      seconds: extraSeconds(extra, now),
+      dueAt: extra.dueAt ?? now,
+    })
+  }
   return items.sort((a, b) => a.seconds - b.seconds || a.name.localeCompare(b.name))
 }
 
@@ -220,37 +262,65 @@ function record(d: PaceData, kind: PaceEventKind, name: string, now: number): Pa
   return { ...d, events: [event, ...d.events].slice(0, 400), promptedKey: "" }
 }
 
-export function keepPromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
+function advance(currentDue: number, now: number, every: number, mode: ScheduleMode) {
+  return nextDue(currentDue > 0 ? currentDue : now, now, every, mode)
+}
+
+export function keepPromise(d: PaceData, id: string, now = Date.now()): PaceData {
   if (id === "routine" && d.paused) {
     return withClock(
       { ...d, paused: false, routineDueAt: now + Math.max(0, d.pausedRemainingMs), pausedRemainingMs: 0 },
       now,
     )
   }
-  const item = promiseList(d, now).find((entry) => entry.id === id)!
-  const due = now + item.every * 60_000
+  const item = promiseList(d, now).find((entry) => entry.id === id)
+  if (!item) return d
+  const extra = d.extras.find((item) => item.id === id)
+  const due = advance(item.dueAt, now, item.every, extra?.mode ?? d.scheduleMode)
   const next = record(d, "kept", item.name, now)
-  if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
+  if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, pausedUntil: 0, routineDueAt: due }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
-  return withClock({ ...next, bookDueAt: due }, now)
+  if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
+  return withClock(
+    {
+      ...next,
+      extras: next.extras.map((extra) => (extra.id === id ? { ...extra, dueAt: due, done: true, pausedUntil: 0 } : extra)),
+    },
+    now,
+  )
 }
 
-export function snoozePromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
-  const item = promiseList(d, now).find((entry) => entry.id === id)!
-  const due = now + 5 * 60_000
+export function snoozePromise(d: PaceData, id: string, now = Date.now()): PaceData {
+  const item = promiseList(d, now).find((entry) => entry.id === id)
+  if (!item) return d
+  const due = now + Math.max(1, d.snoozeMin) * 60_000
   const next = record(d, "snoozed", item.name, now)
   if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
-  return withClock({ ...next, bookDueAt: due }, now)
+  if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
+  return withClock(
+    { ...next, extras: next.extras.map((extra) => (extra.id === id ? { ...extra, dueAt: due } : extra)) },
+    now,
+  )
 }
 
-export function skipPromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
-  const item = promiseList(d, now).find((entry) => entry.id === id)!
-  const due = now + item.every * 60_000
+export function skipPromise(d: PaceData, id: string, now = Date.now()): PaceData {
+  const item = promiseList(d, now).find((entry) => entry.id === id)
+  if (!item) return d
+  const extra = d.extras.find((item) => item.id === id)
+  const due = advance(item.dueAt, now, item.every, extra?.mode ?? d.scheduleMode)
   const next = record(d, "skipped", item.name, now)
   if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
-  return withClock({ ...next, bookDueAt: due }, now)
+  if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
+  return withClock(
+    { ...next, extras: next.extras.map((extra) => (extra.id === id ? { ...extra, dueAt: due } : extra)) },
+    now,
+  )
+}
+
+export function pauseFor(d: PaceData, ms: number, now = Date.now()): PaceData {
+  return withClock({ ...d, paused: false, pausedUntil: now + ms, pausedRemainingMs: 0 }, now)
 }
 
 export function pauseRoutine(d: PaceData, now = Date.now()): PaceData {
@@ -313,9 +383,14 @@ export function nairobiMinutes(date = new Date()) {
   return (date.getUTCHours() * 60 + date.getUTCMinutes() + 180) % 1440
 }
 
-export function nairobiDate(date = new Date()) {
+export function zoneMinutes(date = new Date(), zone: PaceData["timeZone"] = "local") {
+  if (zone === "Africa/Nairobi") return nairobiMinutes(date)
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+export function zoneDate(date = new Date(), zone: PaceData["timeZone"] = "local") {
   return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
+    timeZone: zone === "local" ? undefined : "Africa/Nairobi",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -455,6 +530,13 @@ export function loadPace(): PaceData | null {
       extras: Array.isArray(o.extras) ? o.extras.filter(isExtra).slice(0, 30) : initialData.extras,
       promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
       events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 400) : [],
+      scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
+      theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" || o.theme === "time" ? o.theme : "time",
+      timeZone: o.timeZone === "Africa/Nairobi" ? "Africa/Nairobi" : "local",
+      displayName: str(o.displayName, initialData.displayName).slice(0, 40),
+      projectDay: Math.max(1, Math.round(num(o.projectDay, initialData.projectDay))),
+      snoozeMin: Math.max(1, Math.round(num(o.snoozeMin, initialData.snoozeMin))),
+      pausedUntil: num(o.pausedUntil, 0),
     }
   } catch {
     return null

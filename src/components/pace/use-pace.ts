@@ -5,11 +5,11 @@ import {
   armPace,
   initialData,
   loadPace,
-  nairobiDate,
-  nairobiMinutes,
   savePace,
   tick,
   toSnapshot,
+  zoneDate,
+  zoneMinutes,
   type PaceData,
 } from "@/lib/pace"
 
@@ -55,8 +55,8 @@ export function usePace() {
     const local = armPace(loadPace() ?? initialData)
     dataRef.current = local
     setData(local)
-    setNow(nairobiMinutes())
-    setDateLabel(nairobiDate())
+    setNow(zoneMinutes(new Date(), local.timeZone))
+    setDateLabel(zoneDate(new Date(), local.timeZone))
     void loadPaceState()
       .then((remote) => {
         if (cancel || rev.current > 0) return
@@ -78,7 +78,7 @@ export function usePace() {
   useEffect(() => {
     const id = window.setInterval(() => {
       const nowMs = Date.now()
-      setNow(nairobiMinutes(new Date(nowMs)))
+      setNow(zoneMinutes(new Date(nowMs), dataRef.current.timeZone))
       setData((d) => {
         const next = tick(d, nowMs)
         dataRef.current = next
@@ -129,7 +129,7 @@ export function usePace() {
 
   const goLive = useCallback(() => {
     stopMotion()
-    commit({ ...dataRef.current, live: true, preview: nairobiMinutes() })
+    commit({ ...dataRef.current, live: true, preview: zoneMinutes(new Date(), dataRef.current.timeZone) })
   }, [commit, stopMotion])
 
   const togglePlay = useCallback(() => {

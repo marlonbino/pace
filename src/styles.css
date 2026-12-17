@@ -32,6 +32,8 @@
   --primary: #1c1d1a;
   --primary-foreground: #f7f4ee;
   --destructive: #7a3b30;
+  --sage: #5f6f52;
+  --amber: #a37b45;
   --ring: #1c1d1a;
   --desk: #d4cfc6;
   --shadow-border:
@@ -41,6 +43,23 @@
   --motion-fast: 250ms;
   --motion-slow: 400ms;
   --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.device[data-theme="dark"] {
+  --background: #1c1b18;
+  --foreground: #f3efe6;
+  --card: #262420;
+  --card-foreground: #f3efe6;
+  --muted: #322f2a;
+  --muted-foreground: #b7b1a6;
+  --border: #3a372f;
+  --primary: #f3efe6;
+  --primary-foreground: #1c1b18;
+  --destructive: #e7b2a6;
+  --sage: #b7c3a4;
+  --amber: #e2c089;
+  --ring: #f3efe6;
+  --desk: #141311;
 }
 
 @layer base {
@@ -98,8 +117,18 @@
 .sky {
   position: relative;
   flex: none;
-  height: 4.5rem;
+  height: clamp(9.5rem, 22dvh, 13.125rem);
   background: #101a36;
+}
+
+.sky-hit {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
 }
 
 .sky-svg {
@@ -212,12 +241,40 @@
   overflow: hidden;
 }
 
-.meter i {
+.segment {
+  display: flex;
+  height: 0.35rem;
+  gap: 2px;
+  margin-top: 0.75rem;
+}
+
+.segment i {
   display: block;
   height: 100%;
-  border-radius: inherit;
-  background: var(--foreground);
-  transition: width var(--motion-fast) var(--ease-smooth-out);
+  border-radius: 999px;
+  min-width: 0.35rem;
+}
+
+.segment i[data-k="kept"] { background: var(--sage); }
+.segment i[data-k="missed"] { background: var(--destructive); }
+.segment i[data-k="skipped"] { background: var(--amber); }
+.segment i[data-k="pending"] { background: var(--muted); }
+
+.toast-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.toast button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 .ruler {
@@ -304,6 +361,18 @@
   align-items: center;
   justify-content: center;
   gap: 0.2rem;
+}
+
+.nav .nav-plus {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0.4rem 0.15rem 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  display: grid;
+  place-items: center;
 }
 
 .nav button.on {

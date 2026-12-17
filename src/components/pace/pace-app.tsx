@@ -22,15 +22,19 @@ import { Button } from "@/components/ui/button"
 import { Landscape } from "@/components/pace/landscape"
 import { usePace } from "@/components/pace/use-pace"
 import {
+  armPace,
   clockTime,
   consistency,
   countdownLabel,
   everyLabel,
   greetingFor,
+  initialData,
   keepPromise,
   money,
   parts,
+  pauseFor,
   pauseRoutine,
+  PRESETS,
   promiseList,
   rescheduleRoutine,
   sampleMilestones,
@@ -40,9 +44,11 @@ import {
   weekBars,
   type Extra,
   type PaceData,
+  type PaceTheme,
   type TargetType,
   type Task,
 } from "@/lib/pace"
+import { consistencyRate, distributeTasks, expectedByDay, recoveryPlan, scheduleSummary } from "@/lib/schedule"
 import { cn } from "@/lib/utils"
 
 type Tab = "today" | "targets" | "rhythm" | "you"
@@ -56,6 +62,7 @@ type Sheet =
   | { kind: "create"; type: TargetType; edit?: boolean }
   | { kind: "extra"; id: string }
   | { kind: "reminder" }
+  | { kind: "daylight" }
 
 function Mark() {
   return (
@@ -88,6 +95,78 @@ function Clock({ seconds, compact }: { seconds: number; compact?: boolean }) {
   )
 }
 
+function projectPlan(data: PaceData) {
+  const done = data.tasks.filter((task) => task.done).length
+  const plan = distributeTasks(data.tasks.length, data.projectDays)
+  const expected = expectedByDay(plan, Math.min(data.projectDay, plan.length))
+  const behind = Math.max(0, expected - done)
+  const left = data.tasks.length - done
+  const daysLeft = Math.max(1, data.projectDays - data.projectDay)
+  if (left === 0) return "Every milestone is done."
+  if (behind === 0) return `The plan for ${data.projectDays} days is ${plan.join(", ")}.`
+  const next = recoveryPlan(left, daysLeft)
+  return `${behind} milestones behind. ${left} remain across ${daysLeft} working days. Suggested: ${next.join(" then ")}.`
+}
+
+function minutesOf(value: string) {
+  const [h, m] = value.split(":").map(Number)
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0
+  return h * 60 + m
+}
+
+function windowCopy(start: string, end: string, every: number) {
+  return scheduleSummary(minutesOf(start), minutesOf(end), Math.max(1, every), true)
+}
+
+function projectMeta(data: PaceData) {
+  const done = data.tasks.filter((task) => task.done).length
+  const plan = distributeTasks(data.tasks.length, data.projectDays)
+  const expected = expectedByDay(plan, Math.min(data.projectDay, plan.length))
+  const behind = expected - done
+  if (behind > 0) return `${behind} behind schedule · ${done} of ${data.tasks.length}`
+  return `${done} of ${data.tasks.length} · day ${data.projectDay}`
+}
+
+function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
+  const label = new Intl.DateTimeFormat("en-GB", {
+    timeZone: data.timeZone === "local" ? undefined : "Africa/Nairobi",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date())
+  const today = data.events.filter(
+    (event) =>
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: data.timeZone === "local" ? undefined : "Africa/Nairobi",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+      }).format(new Date(event.at)) === label,
+  )
+  const kept = today.filter((event) => event.kind === "kept").length
+  const skipped = today.filter((event) => event.kind === "skipped").length
+  const rate = consistencyRate(kept, 0, skipped)
+  const pieces = [
+    { k: "kept", n: kept },
+    { k: "skipped", n: skipped },
+    { k: "pending", n: promiseList(data).filter((item) => item.seconds > 0).length },
+  ].filter((part) => part.n > 0)
+  const sum = pieces.reduce((total, part) => total + part.n, 0) || 1
+  return (
+    <button type="button" className="mt-6 w-full text-left" onClick={onOpen}>
+      <span className="block text-sm font-medium">Today's rhythm</span>
+      <span className="mt-1 block text-sm text-muted-foreground">
+        {kept} kept{skipped ? ` · ${skipped} skipped` : ""} · {rate}% of what's resolved
+      </span>
+      <span className="segment" aria-hidden>
+        {pieces.map((part) => (
+          <i key={part.k} data-k={part.k} style={{ width: `${(part.n / sum) * 100}%` }} />
+        ))}
+      </span>
+    </button>
+  )
+}
+
 export function PaceApp() {
   const pace = usePace()
   const { data, now, dateLabel, markPrompted } = pace
@@ -95,10 +174,23 @@ export function PaceApp() {
   const [tab, setTab] = useState<Tab>("today")
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [undo, setUndo] = useState<PaceData | null>(null)
+  const [systemDark, setSystemDark] = useState(false)
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)")
+    const apply = () => setSystemDark(mq.matches)
+    apply()
+    mq.addEventListener("change", apply)
+    return () => mq.removeEventListener("change", apply)
+  }, [])
 
   useEffect(() => {
     if (!toast) return
-    const id = window.setTimeout(() => setToast(null), 2400)
+    const id = window.setTimeout(() => {
+      setToast(null)
+      setUndo(null)
+    }, 4200)
     return () => window.clearTimeout(id)
   }, [toast])
 
@@ -120,7 +212,6 @@ export function PaceApp() {
     else setSheet({ kind: "reminder" })
   }, [data.routineDueAt, data.paused, data.promptedKey, dueKey, hero.seconds, hero.id, hero.name, sheet, markPrompted])
 
-  const scene = sceneName(data.preview)
   const rate = consistency(data.doneCount, data.missed)
 
   function notify(message: string) {
@@ -152,10 +243,12 @@ export function PaceApp() {
       notify("Resumed.")
       return
     }
+    setUndo(data)
     const next = keepPromise(data, current.id)
+    const following = promiseList(next)[0]
     pace.commit(next)
     close()
-    notify(`Kept. ${next.doneCount} today.`)
+    notify(`${current.name} completed. Next is ${following.name}.`)
   }
 
   function snooze(which?: "water" | "book") {
@@ -185,15 +278,20 @@ export function PaceApp() {
         now={now}
         dateLabel={dateLabel}
         onDone={finishActive}
+        onSnooze={() => snooze()}
         onMore={() => setSheet({ kind: "options" })}
-        onRoutine={(which) =>
-          setSheet({
-            kind: "routine",
-            which,
-            name: which === "water" ? "Drink water" : "Read a book",
-            every: which === "water" ? 60 : 120,
-          })
-        }
+        onRoutine={(which) => {
+          if (which === "water" || which === "book") {
+            setSheet({
+              kind: "routine",
+              which,
+              name: which === "water" ? "Drink water" : "Read a book",
+              every: which === "water" ? 60 : 120,
+            })
+            return
+          }
+          setSheet({ kind: "extra", id: which })
+        }}
         onProject={() => setSheet({ kind: "project" })}
         onGoal={() => setSheet({ kind: "goal" })}
         onExtra={(id) => setSheet({ kind: "extra", id })}
@@ -220,32 +318,28 @@ export function PaceApp() {
       <Rhythm data={data} rate={rate} />
     ) : (
       <You
-        onLive={() => {
-          pace.goLive()
-          setTab("today")
-          notify("Using Nairobi time.")
-        }}
+        data={data}
+        commit={pace.commit}
         onReminder={() => setSheet({ kind: "reminder" })}
         onAlerts={enableAlerts}
+        notify={notify}
       />
     )
 
+  const look =
+    data.theme === "dark" ||
+    (data.theme === "system" && systemDark) ||
+    (data.theme === "time" && now != null && (now >= 19 * 60 || now < 6 * 60))
+      ? "dark"
+      : "light"
+
   return (
     <div className="stage">
-      <div className="device" ref={setNode}>
+      <div className="device" data-theme={look} ref={setNode}>
         <section className="sky">
-          <Landscape minutes={data.preview} />
-          <div className="sky-bar">
-            <div className="chip min-w-0">
-              <Mark />
-              <span className="truncate">{scene}</span>
-            </div>
-            <div className="flex shrink-0 gap-1.5">
-              <button type="button" className="chip chip-icon" aria-label="Alerts" onClick={enableAlerts}>
-                <Bell className="size-4" strokeWidth={1.75} />
-              </button>
-            </div>
-          </div>
+          <button type="button" className="sky-hit" aria-label="Preview the day" onClick={() => setSheet({ kind: "daylight" })}>
+            <Landscape minutes={data.preview} />
+          </button>
         </section>
 
         <div className="paper">
@@ -253,6 +347,9 @@ export function PaceApp() {
           <nav className="nav" aria-label="Primary">
             <NavButton tab="today" current={tab} onSelect={setTab} icon={<House strokeWidth={1.75} className="size-5" />} label="Today" />
             <NavButton tab="targets" current={tab} onSelect={setTab} icon={<Target strokeWidth={1.75} className="size-5" />} label="Targets" />
+            <button type="button" className="nav-plus" aria-label="New target" onClick={() => setSheet({ kind: "choose" })}>
+              <Plus className="size-5" strokeWidth={1.75} />
+            </button>
             <NavButton tab="rhythm" current={tab} onSelect={setTab} icon={<ChartColumn strokeWidth={1.75} className="size-5" />} label="Rhythm" />
             <NavButton tab="you" current={tab} onSelect={setTab} icon={<UserRound strokeWidth={1.75} className="size-5" />} label="You" />
           </nav>
@@ -273,12 +370,31 @@ export function PaceApp() {
             onBack={() => setSheet({ kind: "choose" })}
             notify={notify}
             commit={pace.commit}
+            onScrub={pace.scrub}
+            onPreset={pace.setPreset}
+            onPlay={pace.togglePlay}
+            onLive={pace.goLive}
+            playing={pace.playing}
           />
         )}
 
         {toast && (
           <div className="toast" role="status">
-            {toast}
+            <div className="toast-row">
+              <span>{toast}</span>
+              {undo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    pace.commit(undo)
+                    setUndo(null)
+                    setToast(null)
+                  }}
+                >
+                  Undo
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -313,6 +429,7 @@ function Today({
   now,
   dateLabel,
   onDone,
+  onSnooze,
   onMore,
   onRoutine,
   onProject,
@@ -324,8 +441,9 @@ function Today({
   now: number | null
   dateLabel: string
   onDone: () => void
+  onSnooze: () => void
   onMore: () => void
-  onRoutine: (which: "water" | "book") => void
+  onRoutine: (which: string) => void
   onProject: () => void
   onGoal: () => void
   onExtra: (id: string) => void
@@ -351,7 +469,7 @@ function Today({
     <div className="px-6 pt-4 pb-6">
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-xl font-medium tracking-tight">
-          {greetingFor(data.preview)}, Marlon
+          {greetingFor(data.preview)}, {data.displayName}
         </h1>
         <button type="button" className="shrink-0 text-sm font-medium text-muted-foreground" onClick={onRhythm}>
           {data.doneCount} kept
@@ -368,12 +486,16 @@ function Today({
             {resume ? <Play className="size-4 translate-x-px" strokeWidth={1.75} /> : <Check className="size-4" strokeWidth={2} />}
             {resume ? "Resume" : "Mark done"}
           </Button>
+          <Button variant="secondary" onClick={onSnooze}>
+            Snooze
+          </Button>
           <Button variant="secondary" aria-label="Snooze, pause, or edit" onClick={onMore}>
             <Ellipsis className="size-4" strokeWidth={1.75} />
-            More
           </Button>
         </div>
       </div>
+
+      <RhythmStrip data={data} onOpen={onRhythm} />
 
       <section className="mt-6">
         <h2 className="text-sm font-medium">Next</h2>
@@ -396,7 +518,7 @@ function Today({
         <div className="mt-1">
           <ProgressRow
             title={data.projectName}
-            meta={`${tasksDone} of ${data.tasks.length} · ${data.projectDays} days`}
+            meta={projectMeta(data)}
             value={projectPct}
             onClick={onProject}
           />
@@ -565,14 +687,68 @@ function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
   )
 }
 
-function You({ onLive, onReminder, onAlerts }: { onLive: () => void; onReminder: () => void; onAlerts: () => void }) {
+function You({
+  data,
+  commit,
+  onReminder,
+  onAlerts,
+  notify,
+}: {
+  data: PaceData
+  commit: (next: PaceData, save?: boolean) => void
+  onReminder: () => void
+  onAlerts: () => void
+  notify: (message: string) => void
+}) {
+  const themes: { id: PaceTheme; label: string }[] = [
+    { id: "light", label: "Light" },
+    { id: "dark", label: "Dark" },
+    { id: "system", label: "Device" },
+    { id: "time", label: "With the day" },
+  ]
   return (
     <div className="px-6 pt-7 pb-10">
-      <h1 className="text-2xl font-medium tracking-tight">Marlon</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Nairobi, Kenya</p>
-      <h2 className="mt-10 text-base font-medium">Alerts</h2>
+      <h1 className="text-2xl font-medium tracking-tight">{data.displayName}</h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {data.timeZone === "local" ? "This device's time" : "Nairobi time"}
+      </p>
+      <label className="mt-8 block">
+        <span className="mb-2 block text-sm font-medium">Name</span>
+        <input
+          className="field"
+          value={data.displayName}
+          maxLength={40}
+          onChange={(e) => commit({ ...data, displayName: e.target.value || "Marlon" }, false)}
+          onBlur={() => commit(data)}
+        />
+      </label>
+      <h2 className="mt-8 text-base font-medium">Appearance</h2>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {themes.map((theme) => (
+          <button key={theme.id} type="button" className={cn("chip", data.theme === theme.id && "chip-on")} onClick={() => commit({ ...data, theme: theme.id })}>
+            {theme.label}
+          </button>
+        ))}
+      </div>
+      <h2 className="mt-8 text-base font-medium">Time</h2>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={cn("chip", data.timeZone === "local" && "chip-on")} onClick={() => commit({ ...data, timeZone: "local", live: true })}>
+          Device
+        </button>
+        <button
+          type="button"
+          className={cn("chip", data.timeZone === "Africa/Nairobi" && "chip-on")}
+          onClick={() => commit({ ...data, timeZone: "Africa/Nairobi", live: true })}
+        >
+          Nairobi
+        </button>
+      </div>
+      <p className="mt-3 text-sm text-pretty text-muted-foreground">
+        The landscape follows the clock you choose. Previewing a time of day does not move your reminders.
+      </p>
+      <h2 className="mt-8 text-base font-medium">Alerts</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        A promise is a time, not a stopwatch. It keeps running if you leave. Alerts fire in this browser while Pace is open or sitting in the background.
+        Alerts work while Pace is open or in the background. A closed phone will not ring. That needs the installed app.
       </p>
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
@@ -580,12 +756,15 @@ function You({ onLive, onReminder, onAlerts }: { onLive: () => void; onReminder:
       <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>
         Preview a reminder
       </Button>
-      <h2 className="mt-10 text-base font-medium">Time</h2>
-      <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        The landscape follows Nairobi. Sunrise and sunset here are a study, not a forecast.
-      </p>
-      <Button variant="secondary" className="mt-4 w-full" onClick={onLive}>
-        Use Nairobi time
+      <Button
+        variant="ghost"
+        className="mt-6 w-full text-muted-foreground"
+        onClick={() => {
+          commit(armPace({ ...initialData }))
+          notify("Started clean. Demo targets are back.")
+        }}
+      >
+        Reset demo data
       </Button>
     </div>
   )
@@ -605,6 +784,11 @@ function PaceSheet({
   onBack,
   notify,
   commit,
+  onScrub,
+  onPreset,
+  onPlay,
+  onLive,
+  playing,
 }: {
   container: HTMLElement
   sheet: Sheet | null
@@ -619,6 +803,11 @@ function PaceSheet({
   onBack: () => void
   notify: (message: string) => void
   commit: (next: PaceData, save?: boolean) => void
+  onScrub: (minutes: number) => void
+  onPreset: (minutes: number) => void
+  onPlay: () => void
+  onLive: () => void
+  playing: boolean
 }) {
   const titleId = useId()
   return (
@@ -641,6 +830,11 @@ function PaceSheet({
               onBack={onBack}
               notify={notify}
               commit={commit}
+              onScrub={onScrub}
+              onPreset={onPreset}
+              onPlay={onPlay}
+              onLive={onLive}
+              playing={playing}
             />
           )}
         </Dialog.Content>
@@ -693,9 +887,45 @@ function SheetBody(props: {
   onBack: () => void
   notify: (message: string) => void
   commit: (next: PaceData, save?: boolean) => void
+  onScrub: (minutes: number) => void
+  onPreset: (minutes: number) => void
+  onPlay: () => void
+  onLive: () => void
+  playing: boolean
 }) {
   const { sheet, data } = props
   const hero = promiseList(data)[0]
+  if (sheet.kind === "daylight") {
+    return (
+      <SheetFrame titleId={props.titleId} title="The day" description="This only changes the landscape.">
+        <p className="text-sm text-muted-foreground">{sceneName(data.preview)} · {clockTime(data.preview)}</p>
+        <input
+          className="ruler mt-4"
+          type="range"
+          min={0}
+          max={1439}
+          value={Math.round(data.preview)}
+          aria-label="Time of day"
+          onChange={(e) => props.onScrub(Number(e.target.value))}
+        />
+        <div className="flex justify-between">
+          {PRESETS.map((preset) => (
+            <button key={preset.id} type="button" className={cn("preset", Math.abs(data.preview - preset.minutes) < 20 && "on")} onClick={() => props.onPreset(preset.minutes)}>
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 flex flex-col gap-2">
+          <Button variant="secondary" className="w-full" onClick={props.onPlay}>
+            {props.playing ? "Pause the day" : "Play the day"}
+          </Button>
+          <Button className="w-full" onClick={() => { props.onLive(); props.onClose() }}>
+            Back to now
+          </Button>
+        </div>
+      </SheetFrame>
+    )
+  }
   if (sheet.kind === "options") {
     return (
       <SheetFrame titleId={props.titleId} title={hero.name} description={everyLabel(hero.every)}>
@@ -704,8 +934,16 @@ function SheetBody(props: {
             Snooze 5 min
           </Button>
           {hero.id === "routine" && (
-            <Button variant="secondary" className="w-full" onClick={props.onPause}>
-              {data.paused ? "Resume" : "Pause"}
+            <Button
+              variant="secondary"
+              className="w-full"
+              onClick={() => {
+                props.commit(pauseFor(data, 3 * 24 * 60 * 60 * 1000))
+                props.onClose()
+                props.notify("Paused for 3 days. Those days are not missed.")
+              }}
+            >
+              Pause 3 days
             </Button>
           )}
           {hero.id === "routine" && (
@@ -747,14 +985,9 @@ function SheetBody(props: {
   }
   if (sheet.kind === "project") {
     const done = data.tasks.filter((t) => t.done).length
-    const left = data.tasks.length - done
     return (
       <SheetFrame titleId={props.titleId} title={data.projectName} description={`${done} of ${data.tasks.length} milestones`}>
-        <p className="text-sm text-pretty text-muted-foreground">
-          {left === 0
-            ? "Every milestone is done."
-            : `About ${Math.max(1, Math.ceil(left / Math.max(1, data.projectDays)))} a day keeps the ${data.projectDays}-day plan honest.`}
-        </p>
+        <p className="text-sm text-pretty text-muted-foreground">{projectPlan(data)}</p>
         <div className="mt-4">
           {data.tasks.map((task, i) => (
             <button
@@ -852,32 +1085,36 @@ function GoalSheet({
   notify: (message: string) => void
   onClose: () => void
 }) {
-  const [amount, setAmount] = useState(String(data.saving))
+  const [amount, setAmount] = useState("")
   const pct = Math.min(100, (data.saving / data.savingTarget) * 100)
   return (
     <SheetFrame titleId={titleId} title={data.savingName} description="What you have set aside this month.">
       <p className="display text-4xl">{money(data.saving)}</p>
-      <p className="mt-2 text-sm text-muted-foreground">of {money(data.savingTarget)}</p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        of {money(data.savingTarget)} · {money(Math.max(0, data.savingTarget - data.saving))} remaining
+      </p>
       <Meter value={pct} />
       <label className="mt-6 block">
-        <span className="mb-2 block text-sm font-medium">Saved so far</span>
+        <span className="mb-2 block text-sm font-medium">Add an amount</span>
         <input className="field" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
       </label>
       <div className="mt-4 flex flex-col gap-2">
         <Button
-          variant="secondary"
           className="w-full"
           onClick={() => {
             const n = Number(amount)
-            if (!Number.isFinite(n) || n < 0) {
-              notify("Enter a valid amount.")
+            if (!Number.isFinite(n) || n <= 0) {
+              notify("Enter an amount to add.")
               return
             }
-            commit({ ...data, saving: n })
-            notify("Progress saved.")
+            const saving = data.saving + n
+            commit({ ...data, saving })
+            setAmount("")
+            if (saving >= data.savingTarget) notify("Goal attained.")
+            else notify(`${money(n)} added.`)
           }}
         >
-          Save progress
+          Add progress
         </Button>
         <Button
           className="w-full"
@@ -925,6 +1162,9 @@ function CreateForm({
 }) {
   const [name, setName] = useState(edit ? data.activityName : "")
   const [interval, setInterval] = useState(String(data.interval))
+  const [mode, setMode] = useState(data.scheduleMode)
+  const [startAt, setStartAt] = useState("23:00")
+  const [endAt, setEndAt] = useState("11:00")
   const [amount, setAmount] = useState("30000")
   const [period, setPeriod] = useState("Monthly")
   const [days, setDays] = useState("5")
@@ -943,7 +1183,7 @@ function CreateForm({
         return
       }
       if (edit) {
-        commit(rescheduleRoutine(data, label, n))
+        commit(rescheduleRoutine({ ...data, scheduleMode: mode }, label, n))
         onClose()
         notify("Changes saved.")
         return
@@ -952,8 +1192,11 @@ function CreateForm({
         id: `r-${Date.now().toString(36)}`,
         name: label,
         type,
-        info: everyLabel(n),
+        info: `${everyLabel(n)} · ${mode === "fixed" ? "Fixed" : "From completion"}`,
         done: false,
+        every: n,
+        dueAt: Date.now() + n * 60_000,
+        mode,
       }
       commit({ ...data, extras: [extra, ...data.extras] })
       onClose()
@@ -1018,10 +1261,38 @@ function CreateForm({
           <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={type === "goal" ? "Monthly savings" : type === "project" ? "Website redesign" : "Routine check"} />
         </label>
         {type === "repeat" && (
-          <label className="mt-4 block">
-            <span className="mb-2 block text-sm font-medium">Repeat every (minutes)</span>
-            <input className="field" inputMode="numeric" value={interval} onChange={(e) => setInterval(e.target.value)} />
-          </label>
+          <>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[15, 30, 45, 60, 120].map((minutes) => (
+                <button key={minutes} type="button" className={cn("chip", interval === String(minutes) && "chip-on")} onClick={() => setInterval(String(minutes))}>
+                  {minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`}
+                </button>
+              ))}
+            </div>
+            <label className="mt-4 block">
+              <span className="mb-2 block text-sm font-medium">Every (minutes)</span>
+              <input className="field" inputMode="numeric" value={interval} onChange={(e) => setInterval(e.target.value)} />
+            </label>
+            <div className="mt-4 flex gap-2">
+              <button type="button" className={cn("chip", mode === "fixed" && "chip-on")} onClick={() => setMode("fixed")}>
+                Fixed times
+              </button>
+              <button type="button" className={cn("chip", mode === "rolling" && "chip-on")} onClick={() => setMode("rolling")}>
+                From completion
+              </button>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <label>
+                <span className="mb-2 block text-sm font-medium">From</span>
+                <input className="field" type="time" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+              </label>
+              <label>
+                <span className="mb-2 block text-sm font-medium">Until</span>
+                <input className="field" type="time" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
+              </label>
+            </div>
+            <p className="mt-3 text-sm text-pretty text-muted-foreground">{windowCopy(startAt, endAt, Number(interval) || 30)}</p>
+          </>
         )}
         {type === "goal" && (
           <>
@@ -1109,6 +1380,13 @@ function ExtraSheet({
         <Button
           className="w-full"
           onClick={() => {
+            if (extra.type === "repeat") {
+              const next = keepPromise(data, extra.id)
+              commit(next)
+              onClose()
+              notify(`${extra.name} completed.`)
+              return
+            }
             patch({ ...extra, done: true })
             onClose()
             notify(extra.type === "goal" ? "Target reached." : "Kept.")
