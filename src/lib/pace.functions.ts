@@ -187,3 +187,11 @@ export const savePrivatePace = createServerFn({ method: "POST" })
     `
     return { ok: true }
   })
+
+export const deletePrivatePace = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await getSql()
+    await sql`delete from pace_private where user_id = ${context.userId}`
+    return { ok: true }
+  })

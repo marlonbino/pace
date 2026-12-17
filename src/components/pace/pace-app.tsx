@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Landscape } from "@/components/pace/landscape"
 import { usePace } from "@/components/pace/use-pace"
 import { useCurrentUserState } from "@/lib/auth/use-current-user"
+import { deletePrivatePace } from "@/lib/pace.functions"
 import {
   applyRecovery,
   armPace,
@@ -53,7 +54,7 @@ import {
   type TargetType,
   type Task,
 } from "@/lib/pace"
-import { consistencyRate, distributeTasks, expectedByDay, recoveryPlan, scheduleSummary } from "@/lib/schedule"
+import { consistencyExact, distributeTasks, expectedByDay, recoveryPlan, scheduleSummary } from "@/lib/schedule"
 import { cn } from "@/lib/utils"
 
 type Tab = "today" | "targets" | "rhythm" | "you"
@@ -69,6 +70,7 @@ type Sheet =
   | { kind: "reminder" }
   | { kind: "daylight" }
   | { kind: "welcome" }
+  | { kind: "agenda" }
 
 function Mark() {
   return (
@@ -120,8 +122,8 @@ function minutesOf(value: string) {
   return h * 60 + m
 }
 
-function windowCopy(start: string, end: string, every: number) {
-  return scheduleSummary(minutesOf(start), minutesOf(end), Math.max(1, every), true)
+function windowCopy(start: string, end: string, every: number, firstAfter = true) {
+  return scheduleSummary(minutesOf(start), minutesOf(end), Math.max(1, every), firstAfter)
 }
 
 function downloadPace(data: PaceData) {
@@ -166,9 +168,11 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
   )
   const kept = today.filter((event) => event.kind === "kept").length
   const skipped = today.filter((event) => event.kind === "skipped").length
-  const rate = consistencyRate(kept, 0, skipped)
+  const missed = today.filter((event) => event.kind === "missed").length
+  const exact = consistencyExact(kept, missed, skipped)
   const pieces = [
     { k: "kept", n: kept },
+    { k: "missed", n: missed },
     { k: "skipped", n: skipped },
     { k: "pending", n: promiseList(data).filter((item) => item.seconds > 0).length },
   ].filter((part) => part.n > 0)
@@ -177,7 +181,7 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
     <button type="button" className="mt-6 w-full text-left" onClick={onOpen}>
       <span className="block text-sm font-medium">Today's rhythm</span>
       <span className="mt-1 block text-sm text-muted-foreground">
-        {kept} kept{skipped ? ` · ${skipped} skipped` : ""} · {rate}% of what's resolved
+        {kept} kept{missed ? ` · ${missed} missed` : ""}{skipped ? ` · ${skipped} skipped` : ""} · {exact == null ? "nothing resolved" : `${Number.isInteger(exact) ? exact : exact.toFixed(1)}% of what's resolved`}
       </span>
       <span className="segment" aria-hidden>
         {pieces.map((part) => (
@@ -224,7 +228,7 @@ export function PaceApp() {
     if (data.routineDueAt <= 0 || hero.seconds > 0 || data.promptedKey === dueKey) return
     if (data.paused && hero.id === "routine") return
     if (data.pausedUntil > Date.now() && hero.id === "routine") return
-    if (now != null && quietNow(data, now)) return
+    if (now != null && quietNow(data, now) && data.priority !== "high") return
     markPrompted(dueKey)
     if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
@@ -326,6 +330,7 @@ export function PaceApp() {
         onGoal={() => setSheet({ kind: "goal" })}
         onExtra={(id) => setSheet({ kind: "extra", id })}
         onRhythm={() => setTab("rhythm")}
+        onAgenda={() => setSheet({ kind: "agenda" })}
       />
     ) : tab === "targets" ? (
       <Targets
@@ -466,6 +471,7 @@ function Today({
   onGoal,
   onExtra,
   onRhythm,
+  onAgenda,
 }: {
   data: PaceData
   now: number | null
@@ -478,6 +484,7 @@ function Today({
   onGoal: () => void
   onExtra: (id: string) => void
   onRhythm: () => void
+  onAgenda: () => void
 }) {
   const list = promiseList(data)
   const hero = list[0]
@@ -505,7 +512,12 @@ function Today({
           {data.doneCount} kept
         </button>
       </div>
-      <p className="mt-0.5 text-sm text-muted-foreground">{dateLabel || "Today"}</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">
+        {dateLabel || "Today"}
+        <button type="button" className="ml-3 font-medium text-foreground" onClick={onAgenda}>
+          Agenda
+        </button>
+      </p>
 
       <div className="mt-4">
         <h2 className="truncate text-base font-medium">{hero.name}</h2>
@@ -645,22 +657,27 @@ function Targets({
   onGoal: () => void
   onExtra: (id: string) => void
 }) {
+  const [query, setQuery] = useState("")
   const done = data.tasks.filter((t) => t.done).length
+  const q = query.trim().toLowerCase()
+  const extras = data.extras.filter((extra) => !q || extra.name.toLowerCase().includes(q))
+  const show = (label: string) => !q || label.toLowerCase().includes(q)
   return (
     <div className="px-6 pt-7 pb-10">
       <h1 className="text-2xl font-medium tracking-tight">Targets</h1>
       <p className="mt-1 text-sm text-muted-foreground">Routines, goals, and projects in one list.</p>
-      <Button className="mt-5 w-full" onClick={onNew}>
+      <input className="field mt-4" value={query} placeholder="Search" aria-label="Search targets" onChange={(e) => setQuery(e.target.value)} />
+      <Button className="mt-4 w-full" onClick={onNew}>
         <Plus className="size-4" strokeWidth={1.75} />
         New target
       </Button>
       <div className="mt-4">
-        <TargetRow icon={<ClockIcon className="size-4" strokeWidth={1.75} />} title={data.activityName} meta={everyLabel(data.interval)} onClick={onActive} />
-        <TargetRow icon={<Droplets className="size-4" strokeWidth={1.75} />} title="Drink water" meta="Every hour" onClick={() => onRoutine("water")} />
-        <TargetRow icon={<BookOpen className="size-4" strokeWidth={1.75} />} title="Read a book" meta="Every 2 hours" onClick={() => onRoutine("book")} />
-        <TargetRow icon={<Folder className="size-4" strokeWidth={1.75} />} title={data.projectName} meta={`${done} of ${data.tasks.length} milestones`} onClick={onProject} />
-        <TargetRow icon={<Target className="size-4" strokeWidth={1.75} />} title={data.savingName} meta={money(data.saving)} onClick={onGoal} />
-        {data.extras.map((extra) => (
+        {show(data.activityName) && <TargetRow icon={<ClockIcon className="size-4" strokeWidth={1.75} />} title={data.activityName} meta={everyLabel(data.interval)} onClick={onActive} />}
+        {show("Drink water") && <TargetRow icon={<Droplets className="size-4" strokeWidth={1.75} />} title="Drink water" meta="Every hour" onClick={() => onRoutine("water")} />}
+        {show("Read a book") && <TargetRow icon={<BookOpen className="size-4" strokeWidth={1.75} />} title="Read a book" meta="Every 2 hours" onClick={() => onRoutine("book")} />}
+        {show(data.projectName) && <TargetRow icon={<Folder className="size-4" strokeWidth={1.75} />} title={data.projectName} meta={`${done} of ${data.tasks.length} milestones`} onClick={onProject} />}
+        {show(data.savingName) && <TargetRow icon={<Target className="size-4" strokeWidth={1.75} />} title={data.savingName} meta={money(data.saving)} onClick={onGoal} />}
+        {extras.map((extra) => (
           <TargetRow
             key={extra.id}
             icon={extra.type === "project" ? <Folder className="size-4" strokeWidth={1.75} /> : extra.type === "goal" ? <Target className="size-4" strokeWidth={1.75} /> : <ClockIcon className="size-4" strokeWidth={1.75} />}
@@ -846,6 +863,22 @@ function You({
         variant="ghost"
         className="mt-6 w-full text-muted-foreground"
         onClick={() => {
+          const typed = window.prompt("Type delete to remove the signed-in copy and clear this device.")
+          if (typed !== "delete") return
+          void deletePrivatePace()
+            .catch(() => undefined)
+            .finally(() => {
+              commit(armPace(emptyPace(data.displayName)))
+              notify("This device was cleared.")
+            })
+        }}
+      >
+        Delete pace on this device
+      </Button>
+      <Button
+        variant="ghost"
+        className="mt-2 w-full text-muted-foreground"
+        onClick={() => {
           commit(armPace({ ...initialData }))
           notify("Started clean. Demo targets are back.")
         }}
@@ -981,6 +1014,22 @@ function SheetBody(props: {
 }) {
   const { sheet, data } = props
   const hero = promiseList(data)[0]
+  if (sheet.kind === "agenda") {
+    const lines: string[] = []
+    let at = data.routineDueAt
+    for (let i = 0; i < 6 && at > 0; i += 1) {
+      lines.push(new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))
+      at += data.interval * 60_000
+    }
+    return (
+      <SheetFrame titleId={props.titleId} title="Agenda" description={data.windowed ? "The window below is the one on the clock." : "The next intervals from the current due time."}>
+        {lines.map((line) => (
+          <p key={line} className="border-t border-border py-3 text-sm first:border-t-0">{data.activityName} · {line}</p>
+        ))}
+        {data.windowed && <p className="mt-3 text-sm text-muted-foreground">{data.weekdays.length ? "Selected days only." : "Every day."} Quiet hours still apply to alerts.</p>}
+      </SheetFrame>
+    )
+  }
   if (sheet.kind === "welcome") {
     return (
       <SheetFrame titleId={props.titleId} title="This pace is yours" description="Nothing here is shared with another person unless you sign in later.">
@@ -1221,6 +1270,18 @@ function GoalSheet({
         {data.saving < data.savingTarget ? ` · ${money(data.savingTarget - data.saving)} remaining` : ""}
       </p>
       <Meter value={pct} />
+      {data.goalPeriods.length > 0 && (
+        <div className="mt-4">
+          {data.goalPeriods.map((row) => (
+            <p key={row.period} className="text-sm text-muted-foreground">
+              {row.period} · {money(row.amount)} · {row.status}
+            </p>
+          ))}
+        </div>
+      )}
+      <button type="button" className={cn("chip mt-4", data.carrySavings && "chip-on")} onClick={() => commit({ ...data, carrySavings: !data.carrySavings })}>
+        {data.carrySavings ? "Carry extra into the next month" : "Each month stands alone"}
+      </button>
       <label className="mt-6 block">
         <span className="mb-2 block text-sm font-medium">Add an amount</span>
         <input className="field" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -1296,8 +1357,15 @@ function CreateForm({
   const [mode, setMode] = useState(data.scheduleMode)
   const [startAt, setStartAt] = useState("23:00")
   const [endAt, setEndAt] = useState("11:00")
+  const [firstAfter, setFirstAfter] = useState(data.firstAfter)
+  const [weekdays, setWeekdays] = useState<number[]>(data.weekdays)
+  const [grace, setGrace] = useState(String(data.graceMin))
+  const [snoozeFor, setSnoozeFor] = useState(String(data.snoozeMin))
+  const [priority, setPriority] = useState(data.priority)
+  const [excluded, setExcluded] = useState(data.excludedDates.join(", "))
   const [amount, setAmount] = useState("30000")
   const [period, setPeriod] = useState("Monthly")
+  const [goalKind, setGoalKind] = useState<"money" | "count" | "yesno">("money")
   const [days, setDays] = useState("5")
   const [milestones, setMilestones] = useState("")
 
@@ -1314,7 +1382,23 @@ function CreateForm({
         return
       }
       if (edit) {
-        commit(rescheduleRoutine({ ...data, scheduleMode: mode }, label, n))
+        const start = minutesOf(startAt)
+        const end = minutesOf(endAt)
+        const graceMin = Math.max(0, Math.round(Number(grace) || 0))
+        const snoozeMin = Math.max(1, Math.round(Number(snoozeFor) || data.snoozeMin))
+        commit({
+          ...rescheduleRoutine({ ...data, scheduleMode: mode }, label, n),
+          windowed: true,
+          windowStart: start,
+          windowEnd: end,
+          firstAfter,
+          weekdays,
+          excludedDates: excluded.split(",").map((day) => day.trim()).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)),
+          graceMin,
+          snoozeMin,
+          priority,
+          countedFrom: Date.now(),
+        })
         onClose()
         notify("Changes saved.")
         return
@@ -1328,6 +1412,10 @@ function CreateForm({
         every: n,
         dueAt: Date.now() + n * 60_000,
         mode,
+        windowStart: minutesOf(startAt),
+        windowEnd: minutesOf(endAt),
+        firstAfter,
+        weekdays: [...weekdays],
       }
       commit({ ...data, extras: [extra, ...data.extras] })
       onClose()
@@ -1335,8 +1423,9 @@ function CreateForm({
       return
     }
     if (type === "goal") {
+      const yesno = goalKind === "yesno"
       const n = Number(amount)
-      if (!Number.isFinite(n) || n <= 0) {
+      if (!yesno && (!Number.isFinite(n) || n <= 0)) {
         notify("Choose a positive amount.")
         return
       }
@@ -1344,8 +1433,11 @@ function CreateForm({
         id: `g-${Date.now().toString(36)}`,
         name: label,
         type,
-        info: `${money(n)} · ${period}`,
+        info: yesno ? `Yes or no · ${period}` : `${goalKind === "count" ? n : money(n)} · ${period}`,
         done: false,
+        goalKind,
+        target: yesno ? 1 : n,
+        amount: 0,
       }
       commit({ ...data, extras: [extra, ...data.extras] })
       onClose()
@@ -1438,15 +1530,63 @@ function CreateForm({
                 <input className="field" type="time" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
               </label>
             </div>
-            <p className="mt-3 text-sm text-pretty text-muted-foreground">{windowCopy(startAt, endAt, Number(interval) || 30)}</p>
+            <p className="mt-3 text-sm text-pretty text-muted-foreground">{windowCopy(startAt, endAt, Number(interval) || 30, firstAfter)}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className={cn("chip", firstAfter && "chip-on")} onClick={() => setFirstAfter(true)}>
+                After the first interval
+              </button>
+              <button type="button" className={cn("chip", !firstAfter && "chip-on")} onClick={() => setFirstAfter(false)}>
+                At the start
+              </button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {["S", "M", "T", "W", "T", "F", "S"].map((label, day) => (
+                <button key={label + day} type="button" className={cn("chip chip-icon", (weekdays.length === 0 || weekdays.includes(day)) && "chip-on")} onClick={() => setWeekdays((current) => (current.includes(day) ? current.filter((item) => item !== day) : [...current, day].sort()))}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="chip" onClick={() => setWeekdays([])}>Every day</button>
+              <button type="button" className="chip" onClick={() => setWeekdays([1, 2, 3, 4, 5])}>Weekdays</button>
+              <button type="button" className="chip" onClick={() => setWeekdays([0, 6])}>Weekends</button>
+            </div>
+            <label className="mt-4 block">
+              <span className="mb-2 block text-sm font-medium">Skip these dates</span>
+              <input className="field" value={excluded} placeholder="2026-12-25, 2026-12-26" onChange={(e) => setExcluded(e.target.value)} />
+            </label>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <label>
+                <span className="mb-2 block text-sm font-medium">Grace (min)</span>
+                <input className="field" inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} />
+              </label>
+              <label>
+                <span className="mb-2 block text-sm font-medium">Snooze (min)</span>
+                <input className="field" inputMode="numeric" value={snoozeFor} onChange={(e) => setSnoozeFor(e.target.value)} />
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {(["low", "normal", "high"] as const).map((level) => (
+                <button key={level} type="button" className={cn("chip", priority === level && "chip-on")} onClick={() => setPriority(level)}>
+                  {level}
+                </button>
+              ))}
+            </div>
           </>
         )}
         {type === "goal" && (
           <>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className={cn("chip", goalKind === "money" && "chip-on")} onClick={() => setGoalKind("money")}>Money</button>
+              <button type="button" className={cn("chip", goalKind === "count" && "chip-on")} onClick={() => setGoalKind("count")}>Count</button>
+              <button type="button" className={cn("chip", goalKind === "yesno" && "chip-on")} onClick={() => setGoalKind("yesno")}>Yes or no</button>
+            </div>
+            {goalKind !== "yesno" && (
             <label className="mt-4 block">
-              <span className="mb-2 block text-sm font-medium">Target amount (KSh)</span>
+              <span className="mb-2 block text-sm font-medium">{goalKind === "count" ? "How many" : "Target amount (KSh)"}</span>
               <input className="field" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </label>
+            )}
             <label className="mt-4 block">
               <span className="mb-2 block text-sm font-medium">Frequency</span>
               <select className="field" value={period} onChange={(e) => setPeriod(e.target.value)}>
@@ -1524,6 +1664,12 @@ function ExtraSheet({
             </button>
           ))}
         </div>
+      ) : extra.goalKind === "yesno" ? (
+        <div className="flex flex-col gap-2">
+          <Button className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 1 }); onClose(); notify("Attained.") }}>Attained</Button>
+          <Button variant="secondary" className="w-full" onClick={() => { onClose(); notify("Still open.") }}>Not yet</Button>
+          <Button variant="destructive" className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 0 }); onClose(); notify("Missed.") }}>Missed</Button>
+        </div>
       ) : (
         <Button
           className="w-full"
@@ -1544,6 +1690,20 @@ function ExtraSheet({
           {extra.done ? "Completed" : extra.type === "goal" ? "Attained" : "Mark done"}
         </Button>
       )}
+      <Button
+        variant="secondary"
+        className="mt-2 w-full"
+        onClick={() => {
+          commit({
+            ...data,
+            extras: [{ ...extra, id: `c-${Date.now().toString(36)}`, name: `${extra.name} copy`, done: false }, ...data.extras],
+          })
+          notify("Copy added.")
+          onClose()
+        }}
+      >
+        Duplicate
+      </Button>
     </SheetFrame>
   )
 }

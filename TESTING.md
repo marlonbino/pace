@@ -10,7 +10,16 @@ npm run build
 
 All three passed.
 
-## Automated cases
+## Missed slots
+
+A fixed 11 PM–11 AM window, every 30 minutes, first reminder after the interval, produces 24 slots. Marking the first three kept and judging after the last slot produces 21 missed. Consistency is 12.5%, not a single missed event. Running the judge again with those ids recorded adds nothing.
+
+A completion-based gap records one missed current slot, then the next interval from now.
+
+Saturday is excluded when only weekdays are selected. A date in the exclude list drops that session. Five slots inside a pause are not counted. Grace of five minutes holds a slot that is only four minutes late.
+
+January 30,000 attained, February 25,000 partial, and March 35,000 attained stay separate archives. February 2024 has 29 days.
+
 
 | Case | Result |
 | --- | --- |

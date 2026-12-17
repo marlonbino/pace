@@ -17,9 +17,7 @@ Personal local data is not sent to the shared demo row.
 
 The old shared `pace_state` / `pace_events` tables are no longer read into the app and are no longer written by it. They are not assigned to the first person who signs in.
 
-## What is not private yet
-
-- There is no in-app account deletion screen. Deleting a row is a database operation on `pace_private` for that user id.
+`deletePrivatePace` deletes only `pace_private` for the signed-in user id. It does not touch another user and it does not delete the old shared demo tables. The You screen asks you to type delete before it clears this device. That path was not run against two live Neon accounts.
 - Export is a JSON file the user downloads. Import replaces the pace on this device after the file is chosen. It does not merge.
 - Browser notifications, if allowed, are delivered by this device. They are not a server log of someone else's day.
 - Two signed-in users were not exercised against a live Neon database in this environment. Isolation is enforced by the `user_id` predicate in `src/lib/pace.functions.ts`.

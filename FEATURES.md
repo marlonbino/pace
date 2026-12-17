@@ -6,7 +6,7 @@ Status words: implemented and verified, implemented but not fully verified, part
 
 - **Implemented and verified in code and unit tests.** Anonymous and per-user localStorage keys (`storageKey` in `src/lib/schedule.ts`, used by `src/lib/pace.ts`).
 - **Implemented, not fully verified.** Signed-in sync to `pace_private` (`migrations/0003_pace_private.sql`, `src/lib/pace.functions.ts`). The shared `pace_state` writer is retired.
-- **Not implemented.** In-app account deletion, Google button on the You screen, and a tested two-account session. Auth itself is the platform Better Auth setup; Pace does not add a second login form.
+- **Not implemented.** A Google button on the You screen, and a tested two-account session. Deleting the signed-in row is described under Privacy. Auth itself is the platform Better Auth setup.
 
 ## Clock
 
@@ -15,21 +15,26 @@ Status words: implemented and verified, implemented but not fully verified, part
 
 ## Scheduling
 
-- **Implemented and verified.** Fixed and completion-based next due, 24- and 25-count overnight windows, weekday helper, quiet-hour helper, pause helper. `src/lib/schedule.ts`.
-- **Implemented, not fully verified.** Snooze on the main routine sets `snoozedUntil` and leaves `routineDueAt` on the grid (`snoozePromise`). After the grace period, one missed event is recorded and the due time jumps forward. It does not mint one missed item per skipped interval.
-- **Partial.** The create form still summarises an overnight window. It does not yet list every occurrence, pick weekdays, or exclude dates. Those helpers exist and are not wired through the form.
+- **Implemented and verified.** Fixed windows keep every elapsed slot. The 11 PM–11 AM case is 24 scheduled, 3 kept, 21 missed, 12.5%. Completion-based gaps stay one missed slot. Pauses, excluded dates, and weekdays remove slots before they can be missed. `src/lib/schedule.ts`.
+- **Implemented, not fully verified in the browser.** The activity editor can set the window, first-reminder rule, weekdays, excluded dates, grace, snooze, and priority. Saving an edit turns that window on for the main routine. Alerts during quiet hours are suppressed unless priority is high. A batch of misses does not open one sheet per slot.
+- **Partial.** A newly created extra stores the window fields. The automatic miss pass currently runs on the main routine, not on every extra. Occurrences from before this version are not backfilled.
 
 ## Goals, projects, one-time
 
-- **Partial.** Savings can be added (not only replaced), the percent can pass 100, and each add is logged. Yes/no periods, currencies other than the KSh label, and month rollover are not built.
-- **Partial.** Project recovery text and Apply schedule assign a day to remaining milestones (`applyRecovery`). Dependencies, hours, and a capacity warning on the screen are not built. `overCapacityHours` is tested and unused in the UI.
-- **Partial.** A one-time target can be created and completed. It is not a separate calendar.
+- **Partial.** Savings still add in KSh. Closed months are archived separately, and carry-over is optional. A goal can be money, a count, or yes/no. There is no quarterly engine and no currency picker beyond the KSh label.
+- **Partial.** Apply schedule still assigns days. Estimated hours, dependencies, and a capacity warning on screen are not built. `overCapacityHours` remains a tested function.
+- **Partial.** One-time reminders, search, duplicate, and a six-line agenda exist. There is no month calendar, heatmap, or briefing.
+
+## Privacy
+
+- **Implemented, not fully verified against two live accounts.** `delete from pace_private where user_id = the signed-in id`. The button asks you to type delete, then clears this device. If you are not signed in, the server delete does not run and the device still clears. Two Neon accounts were not exercised here.
+
 
 ## Today, rhythm, settings
 
 - **Kept.** Landscape, serif countdown, mark done, snooze, undo, four tabs, plus button.
 - **Partial.** Quiet hours, 12/24-hour clock, export and import JSON, and a first-run choice (fresh or sample) when this browser has no saved pace.
-- **Not implemented.** Year heatmap, morning briefing, evening review, insights, search, categories, templates, notification diagnostics, repeated alarms, custom sounds.
+- **Not implemented.** Year heatmap, morning briefing, evening review, insights, categories, templates, notification diagnostics, repeated alarms, custom sounds. Search lives on Targets.
 
 ## Installable app and Android
 

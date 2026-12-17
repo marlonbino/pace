@@ -1,4 +1,4 @@
-import { duringPause, inQuietHours, nextDue, recoveryPlan, storageKey, type ScheduleMode } from "@/lib/schedule"
+import { closePeriod, duringPause, gridMisses, inQuietHours, judgeFixed, nextDue, recoveryPlan, rollingAfterGap, slotsInRange, storageKey, zoneParts, type ScheduleMode } from "@/lib/schedule"
 
 export type Task = { name: string; done: boolean; day?: number }
 
@@ -19,6 +19,11 @@ export type Extra = {
   amount?: number
   target?: number
   pausedUntil?: number
+  windowStart?: number
+  windowEnd?: number
+  firstAfter?: boolean
+  weekdays?: number[]
+  goalKind?: "money" | "count" | "yesno"
 }
 
 export type PaceEventKind = "kept" | "snoozed" | "skipped" | "missed"
@@ -75,6 +80,19 @@ export type PaceData = {
   quietStart: number
   quietEnd: number
   savingsLog: MoneyEntry[]
+  windowed: boolean
+  windowStart: number
+  windowEnd: number
+  firstAfter: boolean
+  weekdays: number[]
+  excludedDates: string[]
+  pauseFrom: number
+  countedFrom: number
+  snoozedSlot: number
+  goalPeriod: string
+  goalPeriods: { period: string; amount: number; status: string }[]
+  carrySavings: boolean
+  priority: "low" | "normal" | "high"
 }
 
 const SAMPLE = [
@@ -132,6 +150,19 @@ export const initialData: PaceData = {
   quietStart: 0,
   quietEnd: 0,
   savingsLog: [],
+  windowed: false,
+  windowStart: 23 * 60,
+  windowEnd: 11 * 60,
+  firstAfter: true,
+  weekdays: [],
+  excludedDates: [],
+  pauseFrom: 0,
+  countedFrom: 0,
+  snoozedSlot: 0,
+  goalPeriod: "",
+  goalPeriods: [],
+  carrySavings: false,
+  priority: "normal",
 }
 
 export const PRESETS = [
@@ -280,9 +311,14 @@ function eventId(now: number) {
   return `e-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+function remember(d: PaceData, kind: PaceEventKind, name: string, at: number, id: string): PaceData {
+  if (d.events.some((event) => event.id === id)) return d
+  const event: PaceEvent = { id, kind, name: name.slice(0, 80), at }
+  return { ...d, events: [event, ...d.events].slice(0, 2000), promptedKey: "" }
+}
+
 function record(d: PaceData, kind: PaceEventKind, name: string, now: number): PaceData {
-  const event: PaceEvent = { id: eventId(now), kind, name: name.slice(0, 80), at: now }
-  return { ...d, events: [event, ...d.events].slice(0, 400), promptedKey: "" }
+  return remember(d, kind, name, now, eventId(now))
 }
 
 function advance(currentDue: number, now: number, every: number, mode: ScheduleMode) {
@@ -300,7 +336,7 @@ export function keepPromise(d: PaceData, id: string, now = Date.now()): PaceData
   if (!item) return d
   const extra = d.extras.find((item) => item.id === id)
   const due = advance(item.dueAt, now, item.every, extra?.mode ?? d.scheduleMode)
-  const next = record(d, "kept", item.name, now)
+  const next = remember(d, "kept", item.name, now, id === "routine" ? `routine:${d.routineDueAt}` : `x:${id}:${item.dueAt}`)
   if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, pausedUntil: 0, snoozedUntil: 0, routineDueAt: due }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
   if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
@@ -318,7 +354,7 @@ export function snoozePromise(d: PaceData, id: string, now = Date.now()): PaceDa
   if (!item) return d
   const due = now + Math.max(1, d.snoozeMin) * 60_000
   const next = record(d, "snoozed", item.name, now)
-  if (id === "routine") return withClock({ ...next, paused: false, snoozedUntil: due }, now)
+  if (id === "routine") return withClock({ ...next, paused: false, snoozedUntil: due, snoozedSlot: d.routineDueAt }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
   if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
   return withClock(
@@ -332,7 +368,7 @@ export function skipPromise(d: PaceData, id: string, now = Date.now()): PaceData
   if (!item) return d
   const extra = d.extras.find((item) => item.id === id)
   const due = advance(item.dueAt, now, item.every, extra?.mode ?? d.scheduleMode)
-  const next = record(d, "skipped", item.name, now)
+  const next = remember(d, "skipped", item.name, now, id === "routine" ? `routine:${d.routineDueAt}` : `x:${id}:${item.dueAt}`)
   if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
   if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
   if (id === "book") return withClock({ ...next, bookDueAt: due }, now)
@@ -343,7 +379,7 @@ export function skipPromise(d: PaceData, id: string, now = Date.now()): PaceData
 }
 
 export function pauseFor(d: PaceData, ms: number, now = Date.now()): PaceData {
-  return withClock({ ...d, paused: false, pausedUntil: now + ms, pausedRemainingMs: 0 }, now)
+  return withClock({ ...d, paused: false, pauseFrom: now, pausedUntil: now + ms, pausedRemainingMs: 0 }, now)
 }
 
 export function pauseRoutine(d: PaceData, now = Date.now()): PaceData {
@@ -502,16 +538,81 @@ export function projectStatus(done: number, total: number) {
   return "On track"
 }
 
-export function tick(d: PaceData, nowMs = Date.now()): PaceData {
-  if (d.routineDueAt > 0 && d.pausedUntil <= nowMs && d.snoozedUntil <= nowMs && !d.paused) {
-    const grace = Math.max(0, d.graceMin) * 60_000
-    if (nowMs > d.routineDueAt + grace) {
-      const due = advance(d.routineDueAt, nowMs, d.interval, d.scheduleMode)
-      const next = record(d, "missed", d.activityName, d.routineDueAt)
-      return withClock({ ...next, routineDueAt: due, snoozedUntil: 0 }, nowMs)
-    }
+function zoneName(zone: string) {
+  if (zone && zone !== "local") return zone
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  } catch {
+    return "UTC"
   }
-  return withClock(d, nowMs)
+}
+
+function monthKey(now: number, zone: string) {
+  const part = zoneParts(now, zoneName(zone))
+  return `${part.year}-${String(part.month).padStart(2, "0")}`
+}
+
+function rollSavings(d: PaceData, now: number): PaceData {
+  const key = monthKey(now, d.timeZone)
+  if (!d.goalPeriod) return { ...d, goalPeriod: key }
+  if (d.goalPeriod === key) return d
+  const closed = closePeriod(d.saving, d.savingTarget, d.goalPeriod, d.carrySavings)
+  return {
+    ...d,
+    saving: closed.nextAmount,
+    goalPeriod: key,
+    goalPeriods: [...d.goalPeriods, closed.archive].slice(-36),
+  }
+}
+
+export function tick(d: PaceData, nowMs = Date.now()): PaceData {
+  let next = d.countedFrom > 0 ? d : { ...d, countedFrom: d.routineDueAt > 0 ? d.routineDueAt : nowMs }
+  next = rollSavings(next, nowMs)
+  if (next.paused) return withClock(next, nowMs)
+  const grace = Math.max(0, next.graceMin) * 60_000
+  if (next.scheduleMode === "rolling") {
+    if (next.snoozedUntil > nowMs || (next.pausedUntil > nowMs && nowMs >= next.pauseFrom)) return withClock(next, nowMs)
+    const gap = rollingAfterGap(next.routineDueAt, nowMs, next.interval, grace)
+    if (gap.missed.length && gap.missed[0] >= next.countedFrom) {
+      next = remember(next, "missed", next.activityName, gap.missed[0], `routine:${gap.missed[0]}`)
+      next = { ...next, routineDueAt: gap.next, snoozedUntil: 0, snoozedSlot: 0 }
+    }
+    return withClock(next, nowMs)
+  }
+  if (next.windowed) {
+    const slots = slotsInRange({
+      activityId: "routine",
+      timeZone: zoneName(next.timeZone),
+      startMin: next.windowStart,
+      endMin: next.windowEnd,
+      everyMin: next.interval,
+      firstAfter: next.firstAfter,
+      weekdays: next.weekdays.length ? next.weekdays : null,
+      excluded: next.excludedDates,
+      fromMs: next.countedFrom,
+      toMs: nowMs + 36 * 3_600_000,
+      pauseFrom: next.pauseFrom,
+      pauseUntil: next.pausedUntil,
+    })
+    const doneIds = new Set(next.events.filter((event) => event.kind === "kept" || event.kind === "skipped").map((event) => event.id))
+    const judged = judgeFixed(slots, doneIds, new Set(), nowMs, grace)
+    for (const slot of judged.missed) {
+      if (next.snoozedUntil > nowMs && slot.at === next.snoozedSlot) continue
+      next = remember(next, "missed", next.activityName, slot.at, slot.id)
+    }
+    if (judged.next && judged.next.at !== next.routineDueAt) next = { ...next, routineDueAt: judged.next.at }
+    return withClock(next, nowMs)
+  }
+  if (next.pausedUntil > nowMs && nowMs >= next.pauseFrom) return withClock(next, nowMs)
+  const grid = gridMisses(next.routineDueAt, nowMs, next.interval, grace, next.countedFrom)
+  for (const slot of grid.missed) {
+    if (next.snoozedUntil > nowMs && slot === next.snoozedSlot) continue
+    next = remember(next, "missed", next.activityName, slot, `routine:${slot}`)
+  }
+  if (grid.next !== next.routineDueAt) {
+    next = { ...next, routineDueAt: grid.next, snoozedUntil: next.snoozedUntil > nowMs ? next.snoozedUntil : 0 }
+  }
+  return withClock(next, nowMs)
 }
 
 function isTask(v: unknown): v is Task {
@@ -606,6 +707,27 @@ export function parsePace(o: Partial<PaceData>): PaceData {
     quietStart: Math.min(1439, num(o.quietStart, 0)),
     quietEnd: Math.min(1439, num(o.quietEnd, 0)),
     savingsLog: Array.isArray(o.savingsLog) ? o.savingsLog.filter(isMoney).slice(0, 200) : [],
+    windowed: o.windowed === true,
+    windowStart: Math.min(1439, num(o.windowStart, initialData.windowStart)),
+    windowEnd: Math.min(1439, num(o.windowEnd, initialData.windowEnd)),
+    firstAfter: o.firstAfter !== false,
+    weekdays: Array.isArray(o.weekdays) ? o.weekdays.filter((day) => typeof day === "number" && day >= 0 && day <= 6).slice(0, 7) : [],
+    excludedDates: Array.isArray(o.excludedDates) ? o.excludedDates.filter((day) => typeof day === "string").slice(0, 60) : [],
+    pauseFrom: num(o.pauseFrom, 0),
+    countedFrom: num(o.countedFrom, 0),
+    snoozedSlot: num(o.snoozedSlot, 0),
+    goalPeriod: typeof o.goalPeriod === "string" ? o.goalPeriod.slice(0, 10) : "",
+    goalPeriods: Array.isArray(o.goalPeriods)
+      ? o.goalPeriods
+          .filter((row) => row && typeof row === "object" && typeof (row as { period?: string }).period === "string")
+          .slice(-36)
+          .map((row) => {
+            const item = row as { period: string; amount?: number; status?: string }
+            return { period: item.period.slice(0, 10), amount: num(item.amount, 0), status: String(item.status ?? "pending").slice(0, 20) }
+          })
+      : [],
+    carrySavings: o.carrySavings === true,
+    priority: o.priority === "high" || o.priority === "low" ? o.priority : "normal",
   }
 }
 

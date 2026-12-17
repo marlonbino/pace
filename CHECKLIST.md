@@ -8,16 +8,12 @@
 - [x] Fixed versus completion-based next due
 - [x] Overnight 24 and 25 occurrence counts
 - [x] Snooze does not move the fixed grid
-- [x] A long gap becomes one missed item, then the next future slot
-- [x] Quiet hours skip the in-app alert
-- [x] Recovery plan can be applied onto milestones
-- [x] Savings can exceed the target
-- [x] One-time reminder type
-- [x] Export and import JSON on this device
-- [x] Schedule unit tests, typecheck, and production build
-- [ ] Weekday picker and excluded dates on the form
-- [ ] Yes/no goals and month archive
-- [ ] Calendar and daily briefing
-- [ ] Account deletion in the product
+- [x] Fixed schedules record every missed slot, not one lump for a long gap
+- [x] Weekday picker, excluded dates, grace, snooze, and priority on the activity form
+- [x] Month archives for the savings goal, with optional carry
+- [x] Yes/no goal type
+- [x] Search on Targets, duplicate, and an agenda of the next intervals
+- [x] Delete the signed-in row and clear this device after typing delete
+- [ ] Calendar month, heatmap, and briefing screens
 - [ ] Two-account test against Neon
 - [ ] Android project and debug APK
