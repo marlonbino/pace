@@ -14,6 +14,7 @@ import {
 
 export function usePace(userId: string | null, authReady: boolean) {
   const [data, setData] = useState<PaceData>(()=>emptyPace())
+  const [welcome,setWelcome]=useState(false)
   const [playing, setPlaying] = useState(false)
   const [now, setNow] = useState<number | null>(null)
   const [dateLabel, setDateLabel] = useState("")
@@ -40,6 +41,12 @@ export function usePace(userId: string | null, authReady: boolean) {
     if (!authReady) return
 
     const stored = loadPace(userId)
+    let pending=false
+    try{
+      if(!stored&&!userId)localStorage.setItem("pace.welcome.pending","yes")
+      pending=localStorage.getItem("pace.welcome.pending")==="yes"
+    }catch{pending=!stored}
+    setWelcome(!userId&&pending&&(!stored||(stored.displayName==="there"&&!stored.routines.length&&!stored.extras.length&&!stored.events.length&&!stored.tasks.length&&!stored.savingName)))
     const local = armPace({
       ...(stored ?? emptyPace()),
       live: true,
@@ -144,6 +151,12 @@ export function usePace(userId: string | null, authReady: boolean) {
   }, [])
 
   return {
+    welcome,
+    finishWelcome:(name:string)=>{
+      commit({...dataRef.current,displayName:name.trim()||"there"})
+      try{localStorage.removeItem("pace.welcome.pending")}catch{}
+      setWelcome(false)
+    },
     data,
     now,
     dateLabel,

@@ -1,8 +1,42 @@
 # Pace
 
-A private day instrument for routines, goals, and projects. Every recurring activity uses the same scheduler. The interface stays editorial: warm paper, a serif countdown, and a landscape that follows the clock.
+[Open Pace](https://pace-sigma-ten.vercel.app) · [Android releases and checksums](https://github.com/marlonbino/pace/releases) · [Signing and transfer guide](release/README.md)
 
-## Requirements
+Pace is an offline-first planner for people balancing repeating commitments, savings goals and project deadlines. It answers two questions. What still needs my attention today? What changes if I fall behind?
+
+## Three scenarios to try
+
+- **An overnight routine.** Set 11 PM to 11 AM, every 30 minutes, with the first reminder after the interval. This produces 24 scheduled times. If you check off three and leave the others unanswered, 21 await review after their grace periods. Select the times you remember doing and confirm the result. Only if you confirm the remaining 21 as missed is your final result 3 of 24, or 12.5%.
+- **A monthly savings goal.** Create a KSh 30,000 goal with a start and end date. Add KSh 5,000 to reach 16.7%. Withdraw KSh 2,000 to return to 10%. A withdrawal cannot exceed the recorded balance. Pace tracks entries only and never moves funds.
+- **A project at risk.** Give 12 milestones five days. The initial daily counts are 3, 3, 2, 2 and 2. Start day four with five complete and the original plan calls for five more that day. Preview **Spread the rest evenly** for four today and three tomorrow. Applying the new plan preserves the deadline and completed milestones. You can return to the original plan.
+
+## How it works
+
+| Area | Decisions and trade-offs |
+| --- | --- |
+| Today | Review overdue reminders and open the work needed to stay on schedule. The clock and landscape use the device time zone without collecting GPS coordinates. |
+| Targets | Track routines, one-time reminders, multi-step projects and goals. Filter by state or type. A recurring task can have a completed check-in and another occurrence still to do. |
+| Insights | Compare a period with the preceding period. Filter by reminder name, end date, time of day and result. Follow-through is done divided by done, missed and skipped. Pending and snoozed records are excluded. Check the answer count before interpreting a percentage. |
+| Profile | Edit identity, follow the system theme, manage notifications, choose whether to sign in, save a restore point or transfer a JSON file. |
+
+### Reminders and deadlines
+
+The scheduler in [routines.ts](src/lib/routines.ts) uses stable occurrence identifiers. Fixed routines keep their grid and account for elapsed eligible slots. Completion-based routines wait for a response or advance after a gap without inventing a backlog. An unanswered one-time reminder goes to review after five minutes. Replanning in [schedule.ts](src/lib/schedule.ts) uses calendar days and integer counts. A milestone is one unit of work regardless of effort. A suggested split is a planning aid, not a guarantee of capacity.
+
+Android bundles the interface locally. Reopen periodically to refresh up to 128 notifications over the next 40 days. Device power management, channel settings and Do Not Disturb can affect timing or sound. The browser needs an initial online visit to cache the shell. Browser alerts depend on an active app session.
+
+### Data, recovery and account boundaries
+
+A fresh workspace is empty. Enter a name, skip that step or sign in to an existing account. Signing in is optional. Register from the workspace you want to use on other devices. Save your recovery code separately when enrolling your authenticator. Signing into an existing account opens that account’s separate workspace. Sign-out returns to the device workspace and retains a local account cache, so use a trusted device.
+
+- **Sync** keeps the current account document in Neon. Changes made offline reconcile while Pace is open and online. Concurrent edits require choosing a copy. Export before resolving a conflict.
+- **Save backup** creates a restore point of the synced revision. The history holds up to four distinct revisions. Ordinary sync no longer creates a history entry. Restoring a version updates the local copy and will sync to other devices.
+- **File backups** are portable, unencrypted JSON. Store them securely. Review the counts before confirming a replacement. Keep the old installation until you verify the imported data.
+
+## Development
+
+React, TypeScript and Vite share the UI and scheduling logic across the web and Capacitor Android builds. The web deployment serves the [account API](src/routes/api.cloud.ts). The Android client calls that API over HTTPS.
+
 
 - Node.js 22 or newer
 - npm
@@ -29,27 +63,16 @@ node --experimental-strip-types src/lib/routines.test.ts
 
 `npm run build` also runs `npm run db:migrate`. If `DATABASE_URL` is unset, the migration script skips.
 
-## Environment
+### Deployment configuration
 
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | Postgres connection string. Unset means the embedded PGLite database. |
-| `VITE_AUTH_ENABLED` | Set to `false` to force signed-out local mode. Otherwise the platform auth client is used. |
-| `BETTER_AUTH_URL` | Public origin for auth, injected when the app is deployed. |
-| `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` | Injected by the host for Google and other sign-in. Do not commit values. |
+Use a separate Neon branch and test deployment for development. The server requires `DATABASE_URL` for the database with the managed Neon Auth schema and `PACE_MFA_KEY` for a persistent base64-encoded 32-byte encryption key. Keep both server-side. Configure the auth endpoint and trusted origin in [cloud.server.ts](src/lib/cloud.server.ts) and the Android API origin in [cloud.tsx](src/components/pace/cloud.tsx) for a different deployment. The production account flow is independent of legacy host OAuth.
 
-## Pace 1.0.0
+### Quality checks
 
-[Web](https://pace-sigma-ten.vercel.app) · [Android builds and checksums](https://github.com/marlonbino/pace/releases)
+- [Scheduler](src/lib/schedule.test.ts) and [routine](src/lib/routines.test.ts) tests cover schedule math, overnight windows, independent reminders and recovery plans.
+- [Mobile smoke tests](mobile/layout.mjs) run in Chromium against the bundled client. They cover offline check-ins, file round trips, editing, financial bounds and project progress. These are not Android hardware tests.
+- [Browser interaction tests](scripts/ui-check/motion.mjs) exercise drag, swipe, keyboard-accessible actions, theme transitions and narrow screens.
+- [Cloud checks](scripts/cloud-check.mjs) use synthetic accounts for owner isolation, recovery and conflict checks. [Offline transfer](scripts/ui-check/restore.mjs) verifies the result in a separate browser session.
+- [Android release verification](.github/workflows/publish-pace.yml) checks the candidate digest, package, version order, certificate and published bytes.
 
-A new installation starts empty. The Android bundle runs offline immediately. Open the web home page online first to cache it. Data stays on the device unless you choose an account or export it. The landscape and routines use the device time zone. Enable automatic time zone on your device to follow travel. Pace does not collect GPS coordinates.
-
-Under You, create an account from the workspace you want to back up. Signing in to an existing account opens a separate workspace. Signed-in changes sync automatically when Pace is open and online, including on reconnect and foreground resume. Sync now triggers an immediate check. Concurrent edits require choosing a copy. Sign-out returns to the guest workspace and retains the account cache on this device. Use a trusted device.
-
-Migration 0005 retains up to four previous revisions per account alongside the latest. You → Previous backups restores a revision locally and automatic sync saves it as a new revision. Export first to preserve unsynced changes. Local export format 3 accepts format 2 imports.
-
-The production API is src/routes/api.cloud.ts. Managed Neon Auth handles email and password independently of the legacy Grok OAuth flag, which stays off. Set DATABASE_URL to the project containing the managed neon_auth schema. Update the auth endpoint and trusted origin in src/lib/cloud.server.ts and the mobile production URL in src/components/pace/cloud.tsx for a different deployment. Only the server accesses Postgres. Migration 0004 adds the account-scoped revisioned backup table. Never ship DATABASE_URL in a client.
-
-The stable Android package uses a permanent offline release key. See [Android release and transfer guide](release/README.md). Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next 40 days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
-
-Cloud integration tests create synthetic test accounts and check session isolation, conflict protection and offline transfer. Use a separate test Neon branch and test deployment for ongoing development.
+Before distribution on a new Android device family, test the native file picker, alert channel, background delivery and in-place update with disposable data.

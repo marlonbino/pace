@@ -2,7 +2,7 @@ import {chromium} from "playwright-core"
 import assert from "node:assert/strict"
 const browser=await chromium.launch({executablePath:"/usr/bin/google-chrome",args:["--no-sandbox"]})
 try{
- const page=await browser.newPage({viewport:{width:375,height:820},timezoneId:"Africa/Nairobi"})
+ let page=await browser.newPage({viewport:{width:375,height:820},timezoneId:"Africa/Nairobi"})
  page.setDefaultTimeout(8500)
  page.on("pageerror",e=>console.log("Page error",e.message.slice(0,150)))
  const btn=name=>page.getByRole("button",{name,exact:true})
@@ -10,7 +10,11 @@ try{
  const wait=ms=>page.waitForTimeout(ms)
  for(let i=0;i<20;i++){
   await page.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
-  if(await page.locator(".mast").count()&&await page.getByLabel("Open profile",{exact:true}).count()){await click("Targets");if(await page.getByText("Build a routine",{exact:true}).count()){await click("Today");break}}
+  if(await btn("Skip for now").waitFor({timeout:2500}).then(()=>true).catch(()=>false)){await click("Skip for now");break}
+  await page.close()
+  page=await browser.newPage({viewport:{width:375,height:820},timezoneId:"Africa/Nairobi"})
+  page.setDefaultTimeout(8500)
+  page.on("pageerror",e=>console.log("Page error",e.message.slice(0,150)))
   await wait(4000)
  }
  await page.locator(".mast button[aria-label^=Switch]").waitFor()
@@ -97,6 +101,7 @@ try{
  const phone=await browser.newPage({viewport:{width:390,height:780},isMobile:true,hasTouch:true,timezoneId:'Africa/Nairobi'})
  phone.setDefaultTimeout(8500)
  await phone.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
+ await phone.getByRole("button",{name:"Skip for now"}).click()
  await phone.locator(".mast").waitFor()
  const local=await page.evaluate(()=>Object.entries(localStorage).filter(([k,v])=>v.includes('"routines"')&&!k.includes("account")))
  assert.ok(local.length)

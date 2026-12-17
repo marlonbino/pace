@@ -11,8 +11,7 @@ async function session(register){
  const click=name=>page.getByRole('button',{name,exact:true}).click()
  await page.goto('https://pace-sigma-ten.vercel.app/',{waitUntil:'domcontentloaded'})
 
- await click("Profile")
- await click("Sign in or create account")
+ await click("Sign in to an existing account")
  if(register)await click('Create a Pace account')
  await page.getByPlaceholder('Email address').fill(email)
  await page.getByLabel('Password',{exact:true}).fill(pass)

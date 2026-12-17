@@ -213,6 +213,22 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
 
 }
 
+function Welcome({finish,cloud}:{finish:(name:string)=>void;cloud:ReturnType<typeof useCloud>}){
+ const [name,set]=useState("")
+ const [login,toggle]=useState(false)
+ return <div className="scroller welcome">
+ <Mark/>
+ {login?<section className="pane"><button className="linkish mb-4" onClick={()=>toggle(false)}>← Back</button><AccountPanel cloud={cloud}/></section>:
+ <form onSubmit={e=>{e.preventDefault();if(name.trim())finish(name)}}>
+ <h1>What should we call you<span>?</span></h1>
+ <label>Your name<input className="field" maxLength={40} autoComplete="given-name" enterKeyHint="done" placeholder="First name or nickname" value={name} onChange={e=>set(e.target.value)}/></label>
+ <p>You can change this in Profile. No account required.</p>
+ <button className="continue" disabled={!name.trim()}>Continue</button>
+ <button type="button" onClick={()=>finish("")}>Skip for now</button>
+ <button type="button" className="linkish" onClick={()=>toggle(true)}>Sign in to an existing account</button>
+ </form>}
+ </div>
+}
 export function PaceApp() {
   const [account]=useState(activeAccount)
   const pace = usePace(account?.id??null,true)
@@ -399,7 +415,7 @@ review={<Review data={data} commit={pace.commit}/>}
       <div className="device" data-theme={look} ref={setNode}>
 
         <div className="paper">
-          <div key={tab} className="scroller">{page}</div>
+          {now===null?<div className="welcome"><Mark/></div>:pace.welcome?<Welcome finish={pace.finishWelcome} cloud={cloud}/>:<><div key={tab} className="scroller">{page}</div>
 
           <nav className="nav" aria-label="Primary">
             <NavButton tab="today" current={tab} onSelect={setTab} icon={<House strokeWidth={1.75} className="size-5" />} label="Today" />
@@ -409,7 +425,7 @@ review={<Review data={data} commit={pace.commit}/>}
             </button>
             <NavButton tab="rhythm" current={tab} onSelect={setTab} icon={<ChartColumn strokeWidth={1.75} className="size-5" />} label="Insights" />
             <NavButton tab="you" current={tab} onSelect={setTab} icon={<UserRound strokeWidth={1.75} className="size-5" />} label="Profile" />
-          </nav>
+          </nav></>}
         </div>
 
         {node && (
