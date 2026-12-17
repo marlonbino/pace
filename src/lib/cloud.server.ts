@@ -1,4 +1,4 @@
-import {randomBytes,createHash,createCipheriv,createDecipheriv} from "node:crypto"
+import {createHmac,timingSafeEqual,randomBytes,createHash,createCipheriv,createDecipheriv} from "node:crypto"
 import {TOTP,Secret} from "otpauth"
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex")
 function key(){
@@ -125,6 +125,13 @@ export async function cloud(req:Request){
   return reply({ok:true})
  }
  if(body.owner!==user.id)return reply({error:"Account changed. Please sign in again."},401)
+ if(action==="stamp"||action==="verifyFile"){
+  if(typeof body.digest!=="string"||!(/^[0-9a-f]{64}$/).test(body.digest))return reply({error:"Invalid file digest."},400)
+  const mac=createHmac("sha256",key()).update("pace-file-v4:"+user.id+":"+body.digest).digest("hex")
+  if(action==="stamp")return reply({mac})
+  if(typeof body.mac!=="string"||!(/^[0-9a-f]{64}$/).test(body.mac)||!timingSafeEqual(Buffer.from(body.mac),Buffer.from(mac)))return reply({error:"This file could not be verified for your account."},403)
+  return reply({verified:true})
+ }
  if(action==="backup"){
   if(!Number.isSafeInteger(body.revision))return reply({error:"Sync first."},400)
   const [saved]=await sql`update pace_backups set history=case when history @> jsonb_build_array(jsonb_build_object('revision',revision)) then history else jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',now(),'document',document)) || (history - 3) end where owner_id=${user.id} and revision=${body.revision} returning revision`

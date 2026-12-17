@@ -14,7 +14,7 @@ Pace is an offline-first planner for people balancing repeating commitments, sav
 
 | Area | Decisions and trade-offs |
 | --- | --- |
-| Today | Review overdue reminders and open the work needed to stay on schedule. The clock and landscape use the device time zone without collecting GPS coordinates. |
+| Today | Review overdue reminders and open the work needed to stay on schedule. The clock and greeting use the device time zone without collecting GPS coordinates. |
 | Targets | Track routines, one-time reminders, multi-step projects and goals. Filter by state or type. A recurring task can have a completed check-in and another occurrence still to do. |
 | Insights | Compare a period with the preceding period. Filter by reminder name, end date, time of day and result. Follow-through is done divided by done, missed and skipped. Pending and snoozed records are excluded. Check the answer count before interpreting a percentage. |
 | Profile | Edit identity, follow the system theme, manage notifications, choose whether to sign in, save a restore point or transfer a JSON file. |
@@ -27,11 +27,15 @@ Android bundles the interface locally. Reopen periodically to refresh up to 128 
 
 ### Data, recovery and account boundaries
 
+Routines accept custom hours and minutes within a daily window. For example, 17 minutes from 11 AM to 1 PM gives seven reminders when the first waits for the interval. The device alert switch suppresses popups and cancels pending Android notifications, including test sounds. Scheduling and review continue. Android and browser permissions are separate from this setting.
+
+Profile photos are center-cropped, re-encoded as 240-pixel JPEGs and included in sync and exports. Light and dark modes share a neutral primary action and use blue for progress and selection.
+
 A fresh workspace is empty. Enter a name, skip that step or sign in to an existing account. Signing in is optional. Register from the workspace you want to use on other devices. Save your recovery code separately when enrolling your authenticator. Signing into an existing account opens that account’s separate workspace. Sign-out returns to the device workspace and retains a local account cache, so use a trusted device.
 
 - **Sync** keeps the current account document in Neon. Changes made offline reconcile while Pace is open and online. Concurrent edits require choosing a copy. Export before resolving a conflict.
 - **Save backup** creates a restore point of the synced revision. The history holds up to four distinct revisions. Ordinary sync no longer creates a history entry. Restoring a version updates the local copy and will sync to other devices.
-- **File backups** are portable, unencrypted JSON. Store them securely. Review the counts before confirming a replacement. Keep the old installation until you verify the imported data.
+- **File backups** are portable, unencrypted JSON. Store them securely. Review the counts before confirming a replacement. Version 4 files carry an export ID and integrity digest. Signed-in exports request an account stamp for the digest when online. A signed file needs connectivity and the original account for verification. Local, offline and legacy copies do not prove ownership. Treat only files you created as trusted. Keep the old installation until you verify the imported data.
 
 ## Development
 

@@ -1,3 +1,4 @@
+import {cancelPace} from "./alerts.mjs"
 import {Capacitor,registerPlugin} from "@capacitor/core"
 import React from 'react'
 import {createRoot} from 'react-dom/client'
@@ -22,11 +23,14 @@ async function channel(seconds=15){
  return {sound,channelId}
 }
 window.addEventListener('pace-test',async e=>{
+ if(latest?.alerts===false)return
  const {seconds,delay}=e.detail
  const report=detail=>window.dispatchEvent(new CustomEvent("pace-tested",{detail}))
  try{
  const {sound,channelId}=await channel(seconds)
+ if(latest?.alerts===false)return
  await alarms.schedule({notifications:[{id:99001,title:'Pace sound test',body:'Your reminders use this sound.',sound,channelId,schedule:{at:new Date(Date.now()+delay*1000),allowWhileIdle:true}}]})
+ if(latest?.alerts===false){await alarms.cancel({notifications:[{id:99001}]});return}
  report("Test scheduled in "+delay+" s · "+seconds+" s sound")
  }catch{report('Check Android notification settings.')}
 })
@@ -51,12 +55,18 @@ async function sync(data){
 let latest
 window.addEventListener('pace-plan',e=>{
  latest=e.detail
- queue=queue.then(async()=>{if((await alarms.checkPermissions()).display==='granted')await sync(latest)}).catch(console.warn)
+ queue=queue.then(async()=>{
+  if(!e.detail.alerts){
+   previous=''
+   await cancelPace(alarms)
+   window.dispatchEvent(new CustomEvent("pace-tested",{detail:"Scheduled alerts cancelled."}))
+  }else if(latest.alerts&&(await alarms.checkPermissions()).display==='granted')await sync(latest)
+ }).catch(()=>window.dispatchEvent(new CustomEvent("pace-tested",{detail:"Could not update scheduled alerts. Check Android settings."})))
 })
 window.addEventListener('pace-permission',async()=>{
  try{
  const ok=(await alarms.requestPermissions()).display==='granted'
- if(ok&&latest){await queue;previous='';await sync(latest)}
+ if(ok&&latest){await queue;previous='';if(latest.alerts)await sync(latest)}
  await window.paceDevice?.asked()
  window.dispatchEvent(new Event("pace-status"))
  alert(ok?'Notifications enabled. Reopen Pace regularly to refresh up to 128 reminders over the next 40 days. Android may delay alerts.':'Notifications disabled. Check Android settings.')

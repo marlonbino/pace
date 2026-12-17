@@ -90,6 +90,7 @@ export type PaceData = {
   events: PaceEvent[]
   scheduleMode: ScheduleMode
   targetOrder?:string[]
+  photo?:string
   avatar?:number
   theme: PaceTheme
   scheduleZone?: string
@@ -587,6 +588,7 @@ export function everyLabel(min: number) {
     const h = min / 60
     return `Every ${h} ${h === 1 ? "hour" : "hours"}`
   }
+  if(min>60)return "Every "+Math.floor(min/60)+"h "+(min%60)+"m"
   return `Every ${min} min`
 }
 
@@ -722,6 +724,7 @@ export function parsePace(o: Partial<PaceData>): PaceData {
     promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
     events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0,10000).map(e=>e.kind==="missed"&&!e.reviewed?{...e,kind:"pending" as const}:e) : [],
     scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
+    photo:typeof o.photo==="string"&&o.photo.length<=140000&&/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(o.photo)?o.photo:undefined,
     avatar:typeof o.avatar==="number"&&Number.isInteger(o.avatar)&&o.avatar>=0&&o.avatar<5?o.avatar:undefined,
     targetOrder:Array.isArray(o.targetOrder)?o.targetOrder.filter(id=>typeof id==="string").slice(0,100):undefined,
     theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" ? o.theme : "system",

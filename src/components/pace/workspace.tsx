@@ -2,7 +2,7 @@ import {useEffect,useState,useRef,type ReactNode} from "react"
 import {BellRing,Moon,Monitor,Sun,Files,ArrowDownToLine,Upload,Check,Clock3,ChartNoAxesCombined,UserRound,ChevronRight} from "lucide-react"
 import {money,armPace,dateInput,parsePace,weekBars,withClock,type PaceData,type PaceEvent} from "@/lib/pace"
 import {Depth,Roll,Face,Fan,ink,Decode} from "./interactions"
-import {AccountPanel,type useCloud} from "./cloud"
+import {fileProof,AccountPanel,type useCloud} from "./cloud"
 
 type Space={data:PaceData;commit:(d:PaceData)=>void}
 function timestamp(v:PaceEvent){
@@ -98,7 +98,7 @@ export function Insights(props:Space&{create:()=>void}){
  <section className="pane score">
  <div className="pair"><div><small>{short(start)} – {short(last)}</small><h2>Follow-through</h2>
  <p>{diff===null?total?"No earlier results to compare":"Check in to see your first result":(diff>0?"+":"")+diff+" pts vs prior "+days+" days"}</p></div>
- <div className="dial" style={{background:"conic-gradient(#66b2ff "+(rate||0)+"%,#ffffff24 0)"}}><strong>{rate===null?"—":<><Roll value={rate}/>%</>}</strong></div></div>
+ <div className="dial" style={{background:"conic-gradient(var(--sage) "+(rate||0)+"%,var(--muted) 0)"}}><strong>{rate===null?"—":<><Roll value={rate}/>%</>}</strong></div></div>
  <div className="numbers">{[["Done",kept],["Missed",missed],["Skipped",skipped]].map(([k,v],i)=><button key={k} disabled={!rows.length} aria-label={"Show "+k} onClick={()=>{view(["kept","missed","skipped"][i]);more(8);requestAnimationFrame(()=>document.getElementById("results")?.scrollIntoView({block:"start"}))}}><strong>{v}</strong>{k} ›</button>)}</div>
  <p>{total} answered · {rows.filter(v=>v.kind==="pending").length} awaiting review</p>
  <p>Done ÷ answered. Snoozes and unanswered alerts stay out.</p>
@@ -129,18 +129,33 @@ type Device={
  settings:()=>Promise<void>
 }
 function native(){return (window as Window&{paceDevice?:Device}).paceDevice}
+async function checksum(value:string){
+ const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))
+ return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("")
+}
+function deviceId(){
+ const key="pace.export.source"
+ const id=localStorage.getItem(key)||crypto.randomUUID()
+ localStorage.setItem(key,id)
+ return id
+}
 function FilesPanel({data,commit,owner}:Space&{owner:string}){
  const input=useRef<HTMLInputElement>(null)
  const [preview,show]=useState<PaceData|null>(null),[message,tell]=useState("")
  async function save(){
   try{
-   const text=JSON.stringify({schema:3,version:"1.1.0",exportedAt:new Date().toISOString(),data})
-   const name="Pace-"+dateInput()+"-"+Date.now()+".json"
-   if(native()){await native()!.save({name,text});tell("File saved · "+name);return}
+   const source=owner==="guest"?"device:"+deviceId():"account:"+await checksum("pace-owner:"+owner)
+   const envelope={schema:4,version:"1.2.0",id:crypto.randomUUID(),source,exportedAt:new Date().toISOString(),data}
+   const digest=await checksum(JSON.stringify(envelope))
+   const proof=owner!=="guest"&&navigator.onLine?await fileProof(owner,digest).catch(()=>null):null
+   const text=JSON.stringify({...envelope,digest,mac:proof?.mac})
+   const name="Pace-"+dateInput()+"-"+envelope.id.slice(0,8)+".json"
+   const label=proof?.mac?"Account verified":"Local copy · no account proof"
+   if(native()){await native()!.save({name,text});tell(label+" · "+name);return}
    const a=document.createElement("a")
    a.href=URL.createObjectURL(new Blob([text],{type:"application/json"}))
    a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-   tell("Download requested · "+name)
+   tell(label+" · "+name)
   }catch{tell("Export cancelled or unavailable. Check storage and try again.")}
  }
  async function read(file?:File){
@@ -148,14 +163,30 @@ function FilesPanel({data,commit,owner}:Space&{owner:string}){
   try{
    if(file&&file.size>12000000)throw Error()
    const obj=JSON.parse(file?await file.text():(await native()!.read()).text)
-   const body:PaceData=obj.schema===undefined?obj:[2,3].includes(obj.schema)?obj.data:null
+   let identity="Older file · ownership unverified. Only restore files you trust."
+   if(obj.schema===4){
+    const {digest,mac,...contents}=obj
+    if(!obj.id||typeof obj.source!=="string"||!Number.isFinite(Date.parse(obj.exportedAt))||await checksum(JSON.stringify(contents))!==digest)return tell("File changed or incomplete. Nothing imported.")
+    const ref=" · "+new Date(obj.exportedAt).toLocaleString()+" · "+String(obj.id).slice(0,8)
+    if(obj.source.startsWith("account:")){
+     if(owner==="guest"||obj.source!=="account:"+await checksum("pace-owner:"+owner))return tell("Sign in to the account that exported this file.")
+     if(mac!==undefined){
+      if(!navigator.onLine)return tell("Connect once to verify this signed file. Your workspace still works offline.")
+      try{await fileProof(owner,digest,mac)}catch{return tell("Account verification failed. Check your connection, account and file.")}
+      identity="Verified for your account"+ref
+     }else identity="Offline copy · matching account label only, ownership unverified"+ref
+    }else if(obj.source.startsWith("device:")&&mac===undefined){
+     identity=(obj.source==="device:"+deviceId()?"This device label":"Another device")+" · ownership unverified"+ref
+    }else throw Error()
+   }
+   const body:PaceData=obj.schema===undefined?obj:[2,3,4].includes(obj.schema)?obj.data:null
    if(!body||typeof body.activityName!=="string"||![body.extras,body.events,body.routines].every(Array.isArray))throw Error()
    const d=armPace({...parsePace(body),onboarded:true,live:true,timeZone:"local"})
    for(const key of ["events","extras","routines","tasks","savingsLog"] as const){
     if(d[key].length!==(body[key]?.length??0))throw Error()
    }
    if(d.events.some(e=>!Number.isFinite(+new Date(e.at)))||d.extras.some(e=>e.transactions&&!Array.isArray(e.transactions)))throw Error()
-   show(d);tell("")
+   show(d);tell(identity)
   }catch{tell("Nothing imported. Choose a valid Pace JSON file up to 12 MB.")}
  }
  const recovery="pace.file.undo."+owner
@@ -167,16 +198,18 @@ function FilesPanel({data,commit,owner}:Space&{owner:string}){
   }catch{tell("Could not save a recovery copy. Check free space.")}
  }
  return <section className="pane"><h2><Files/>File backups</h2>
- <p>Save a private JSON file for offline transfer. Includes your activity and settings, without sign-in details. Store it securely.</p>
+ <p>Files include your photo, settings and activity. Keep them private. Signed-in online exports can be verified against your account. Offline copies have no ownership proof.</p>
  <div className="twin"><button onClick={save}><ArrowDownToLine size={16}/>Export backup</button><button onClick={()=>native()?void read():input.current?.click()}><Upload size={16}/>Import backup</button></div>
  <input hidden type="file" ref={input} accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);e.target.value=""}}/>
+ <p role="status">{message}</p>
  {preview&&<div className="entry"><strong>Replace this workspace?</strong><p>{preview.displayName} · {preview.routines.length} routines · {preview.extras.length} targets · {preview.events.length} events. {owner!=="guest"&&"This will sync to your account."}</p>
  <div className="twin"><button onClick={()=>restore(preview)}>Confirm import</button><button onClick={()=>show(null)}>Cancel</button></div></div>}
- <p role="status">{message}</p>
+
  {undo&&<button className="linkish" onClick={()=>{const old=localStorage.getItem(recovery);if(old){commit(JSON.parse(old));allow(false);tell("Import undone.")}}}>Undo import</button>}
  </section>
 }
-function Alerts({data,commit,enable}:Space&{enable:()=>void}){
+type Switches={enable:()=>void;alerts:boolean;toggleAlerts:(on:boolean)=>void}
+function Alerts({data,commit,enable,alerts,toggleAlerts}:Space&Switches){
  const [status,set]=useState("checking"),[note,tell]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
  const seconds=data.soundSeconds??15,delay=data.testDelay??5,quiet=data.quietStart!==data.quietEnd
@@ -194,10 +227,11 @@ function Alerts({data,commit,enable}:Space&{enable:()=>void}){
   events.forEach(e=>window.addEventListener(e,check))
   return()=>{live=false;events.forEach(e=>window.removeEventListener(e,check));window.removeEventListener("pace-tested",test)}
  },[seconds])
- const ok=status==="granted"
- return <section className="pane"><div className="pair"><h2><BellRing/>Alerts</h2><b role="status">{ok?"On":status==="denied"?"Blocked":status==="default"?"Off":status}</b></div>
- <p>{ok?mobile?"Android controls notification volume and Do Not Disturb. Silent routines stay silent.":"Browser alerts are allowed while Pace is running.":status==="denied"?"Allow notifications in your device or browser settings.":"You can always review reminders in Pace."}</p>
- {status==="default"&&<button className="chip" onClick={()=>{if(mobile)enable();else Notification.requestPermission().then(set)}}>Turn on alerts</button>}
+ const ok=alerts&&status==="granted"
+ return <section className="pane"><div className="pair"><h2><BellRing/>Alerts</h2><b role="status">{!alerts?"Off":ok?"On":status==="denied"?"Blocked":status==="default"?"Off":status}</b></div>
+ <label className="pair">Reminders on this device<input type="checkbox" role="switch" checked={alerts} onChange={e=>{tell("");toggleAlerts(e.target.checked)}}/></label>
+ <p>{!alerts?"Off here. Your schedule and check-in history stay intact.":ok?mobile?"Android controls notification volume and Do Not Disturb. Silent routines stay silent.":"Browser alerts are allowed while Pace is running.":status==="denied"?"Allow notifications in your device or browser settings.":"You can always review reminders in Pace."}</p>
+ {alerts&&status==="default"&&<button className="chip" onClick={()=>{if(mobile)enable();else Notification.requestPermission().then(set)}}>Allow notifications</button>}
  {mobile&&<>
  <label>Sound length · {seconds} s<input type="range" min="1" max="30" value={seconds} onChange={e=>commit({...data,soundSeconds:+e.target.value})}/></label>
  <label>Test after · {delay} s<input type="range" min="1" max="120" value={delay} onChange={e=>commit({...data,testDelay:+e.target.value})}/></label>
@@ -209,19 +243,48 @@ function Alerts({data,commit,enable}:Space&{enable:()=>void}){
  <label className="pair">Allow high priority<input type="checkbox" checked={!data.muteHigh} onChange={()=>commit({...data,muteHigh:!data.muteHigh})}/></label></>:<p>Off · alerts can arrive at any hour.</p>}</div>
  </section>
 }
-export function Profile(props:Space&{cloud:ReturnType<typeof useCloud>;updates:ReactNode;enable:()=>void}){
+export function Profile(props:Space&{cloud:ReturnType<typeof useCloud>;updates:ReactNode}&Switches){
  const {data,commit,cloud}=props
  const [edit,open]=useState(false),[name,rename]=useState(""),[avatar,choose]=useState<number|undefined>()
  const [login,expand]=useState(false)
+ const [photo,setPhoto]=useState<string>(),[error,report]=useState(""),[loading,busy]=useState(false)
+ const shown=edit?photo:data.photo
+ const fileRef=useRef<HTMLInputElement>(null)
+ async function upload(file:File){
+  report("")
+  if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>8*1024*1024){report("Choose a JPG, PNG or WebP up to 8 MB.");return}
+  busy(true)
+  try{
+   const image=await createImageBitmap(file)
+   try{
+    const edge=Math.min(image.width,image.height)
+    if(edge<64||image.width*image.height>50000000)throw Error()
+    const canvas=document.createElement("canvas")
+    canvas.width=canvas.height=240
+    const ctx=canvas.getContext("2d")!
+    ctx.fillStyle="#ffffff";ctx.fillRect(0,0,240,240)
+    ctx.drawImage(image,(image.width-edge)/2,(image.height-edge)/2,edge,edge,0,0,240,240)
+    const src=canvas.toDataURL("image/jpeg",.84)
+    if(src.length>140000)throw Error()
+    setPhoto(src);choose(undefined)
+   }finally{image.close()}
+  }catch{report("Use a readable image at least 64 pixels wide and tall, up to 50 megapixels.")}
+  finally{busy(false)}
+ }
  const n=edit?avatar:data.avatar
  const title=data.displayName==="there"?"Your profile":data.displayName
  return <div className="studio">
  <div className="pair"><h1>Profile</h1>{cloud.account&&<button className="chip" disabled={cloud.busy} onClick={cloud.logout}>Sign out</button>}</div>
  <section className={edit?"pane":"pane identity"}>
- <div className="pair"><div className="portrait">{n===undefined?<UserRound size={30}/>:<Face n={n}/>}</div><div style={{flex:1,minWidth:0}}><h2>{edit?name||"Preview":title}</h2><p>{cloud.account?.email||"On this device"}</p></div>
- {!edit&&<button className="linkish" onClick={()=>{open(true);rename(title==="Your profile"?"":title);choose(data.avatar)}}>Edit profile</button>}</div>
+ <div className="pair"><div className="portrait">{shown?<img alt="Profile photo" className="profilePic" src={shown}/>:n===undefined?(name.trim()&&edit?name.trim()[0].toUpperCase():!edit&&data.displayName!=="there"?data.displayName[0].toUpperCase():<UserRound size={30}/>):<Face n={n}/>}</div><div style={{flex:1,minWidth:0}}><h2>{edit?name||"Preview":title}</h2><p>{cloud.account?.email||"On this device"}</p></div>
+ {!edit&&<button className="linkish" onClick={()=>{open(true);rename(title==="Your profile"?"":title);choose(data.avatar);setPhoto(data.photo);report("")}}>Edit profile</button>}</div>
  {edit&&<><label>Name<input className="field" autoComplete="nickname" maxLength={40} value={name} onChange={e=>rename(e.target.value)}/></label>
- <Fan selected={avatar} choose={choose}/><div className="twin"><button onClick={()=>{commit({...data,displayName:name.trim()||"there",avatar});open(false)}}>Save profile</button><button onClick={()=>open(false)}>Cancel</button></div></>}
+ <div className="twin"><button disabled={loading} onClick={()=>fileRef.current?.click()}>{loading?"Processing…":photo?"Change photo":"Choose photo"}</button>
+ {photo&&<button onClick={()=>setPhoto(undefined)}>Remove photo</button>}</div>
+ <input hidden ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void upload(file)}}/>
+ <p>Square crop · JPG, PNG or WebP up to 8 MB. Saved photos are included in sync and file backups.</p>
+ {error&&<p role="alert">{error}</p>}
+ {!loading&&<Fan selected={avatar} choose={n=>{setPhoto(undefined);choose(n);report("")}}/>}<div className="twin"><button disabled={loading} onClick={()=>{commit({...data,displayName:name.trim()||"there",avatar,photo});open(false)}}>Save profile</button><button disabled={loading} onClick={()=>open(false)}>Cancel</button></div></>}
  </section>
  <section className="pane sync">{!cloud.account&&<button aria-label={login?"Close sign-in":"Sign in or create account"} aria-expanded={login} className="pair" style={{width:"100%",textAlign:"left"}} onClick={()=>expand(!login)}><div><strong>{login?"Close sign-in":"Sign in or create account"}</strong><p>Sync across devices · optional</p></div><ChevronRight style={{transform:login?"rotate(90deg)":""}}/></button>}
  {(cloud.account||login)&&<AccountPanel cloud={cloud}/>}</section>

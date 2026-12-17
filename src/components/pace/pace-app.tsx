@@ -24,7 +24,7 @@ import {
 import { useEffect, useId, useState, type ReactNode } from "react"
 import { Bar, BarChart, Cell, ResponsiveContainer, XAxis } from "recharts"
 import { Button } from "@/components/ui/button"
-import { Landscape } from "@/components/pace/landscape"
+
 import { usePace } from "@/components/pace/use-pace"
 import { AccountPanel,activeAccount,useCloud } from "./cloud"
 
@@ -231,6 +231,12 @@ function Welcome({finish,cloud}:{finish:(name:string)=>void;cloud:ReturnType<typ
 }
 export function PaceApp() {
   const [account]=useState(activeAccount)
+  const [alerts,setAlerts]=useState(()=>{try{return localStorage.getItem("pace.alerts")!=="off"}catch{return true}})
+  function toggleAlerts(on:boolean){
+   try{localStorage.setItem("pace.alerts",on?"on":"off")}catch{notify("Can’t save this preference on your device.")}
+   setAlerts(on)
+   if(!on&&sheet?.kind==="reminder")setSheet(null)
+  }
   const pace = usePace(account?.id??null,true)
   const cloud=useCloud(account,pace.data,pace.commit,pace.now!==null)
   const { data, now, dateLabel, markPrompted } = pace
@@ -263,7 +269,7 @@ export function PaceApp() {
 
   useEffect(() => {
     const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
-    if (!hero.id || hero.seconds > 0 || data.promptedKey === dueKey) return
+    if (!alerts || !hero.id || hero.seconds > 0 || data.promptedKey === dueKey) return
     if (heroRoutine?.paused || (heroRoutine && heroRoutine.pausedUntil > Date.now())) return
     if (now != null && quietNow(data, now) && (data.muteHigh||heroRoutine?.priority !== "high")) return
     markPrompted(dueKey)
@@ -281,7 +287,7 @@ export function PaceApp() {
     }
     if (sheet) setToast(`${hero.name} is due.`)
     else setSheet({ kind: "reminder",key:dueKey })
-  }, [data.routines, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
+  }, [alerts,data.routines, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
 
  useEffect(()=>{if(sheet?.kind==="reminder"&&sheet.key!==dueKey)setSheet(null)},[dueKey,sheet])
  useEffect(()=>{const review=()=>{setSheet({kind:"briefing"})};window.addEventListener("pace-open",review);return()=>window.removeEventListener("pace-open",review)},[])
@@ -302,10 +308,10 @@ export function PaceApp() {
     setSheet(null)
   }
 
-  const planKey = JSON.stringify([data.routines,data.extras,data.quietStart,data.quietEnd,data.soundSeconds,data.muteHigh,data.timeZone,data.onboarded])
+  const planKey = JSON.stringify([alerts,data.routines,data.extras,data.quietStart,data.quietEnd,data.soundSeconds,data.muteHigh,data.timeZone,data.onboarded])
   useEffect(()=>{
     if (!import.meta.env.VITE_PACE_ANDROID || !data.onboarded || now===null) return
-    const refresh = ()=>window.dispatchEvent(new CustomEvent("pace-plan",{detail:data}))
+    const refresh = ()=>window.dispatchEvent(new CustomEvent("pace-plan",{detail:{...data,alerts}}))
     refresh()
     window.addEventListener("focus",refresh)
     return ()=>window.removeEventListener("focus",refresh)
@@ -406,7 +412,7 @@ review={<Review data={data} commit={pace.commit}/>}
         onExtra={(id) => setSheet({ kind: "extra", id })}
       />
     ) : tab === "rhythm" ? (
- <Insights create={()=>setSheet({kind:"choose"})} data={data} commit={pace.commit}/> ) : ( <Profile data={data} commit={pace.commit} cloud={cloud} updates={<Updates data={data}/>} enable={enableAlerts}/>
+ <Insights create={()=>setSheet({kind:"choose"})} data={data} commit={pace.commit}/> ) : ( <Profile alerts={alerts} toggleAlerts={toggleAlerts} data={data} commit={pace.commit} cloud={cloud} updates={<Updates data={data}/>} enable={enableAlerts}/>
 
     )
 
@@ -424,7 +430,7 @@ review={<Review data={data} commit={pace.commit}/>}
               <Plus className="size-5" strokeWidth={1.75} />
             </button>
             <NavButton tab="rhythm" current={tab} onSelect={setTab} icon={<ChartColumn strokeWidth={1.75} className="size-5" />} label="Insights" />
-            <NavButton tab="you" current={tab} onSelect={setTab} icon={<UserRound strokeWidth={1.75} className="size-5" />} label="Profile" />
+            <NavButton tab="you" current={tab} onSelect={setTab} icon={data.photo?<img className="navPhoto" src={data.photo} alt=""/>:data.avatar!==undefined?<span className="navPhoto"><Face n={data.avatar}/></span>:<UserRound strokeWidth={1.75} className="size-5" />} label="Profile" />
           </nav></>}
         </div>
 
@@ -554,13 +560,13 @@ review:ReactNode
       <header className="line mast"><Mark/><div className="flex gap-2">
         <button aria-label={dark?"Switch to light":"Switch to dark"} onClick={toggleTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button>
         <button aria-label="Briefing" onClick={onBriefing}><Bell size={19}/>{data.events.some(e=>e.kind==="pending")&&<i className="unread"/>}</button>
-        <button aria-label="Open profile" onClick={onProfile}>{data.avatar!==undefined?<Face n={data.avatar}/>:data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
+        <button aria-label="Open profile" onClick={onProfile}>{data.photo?<img className="profilePic" src={data.photo} alt=""/>:data.avatar!==undefined?<Face n={data.avatar}/>:data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
       </div></header>
       <div className="line dateline"><button aria-label="Calendar" onClick={onAgenda}><CalendarDays size={15}/>{dateLabel||"Today"}</button>
       {streak>0&&<button className="streak" onClick={onRhythm}><Flame size={15}/>{streak}-day streak</button>}</div>
       <h1><Decode text={(now===null?"Hello":greetingFor(now).replace("Good ","").replace(/^./,s=>s.toUpperCase()))+(data.displayName!=="there"?", "+data.displayName:"")}/><span>.</span></h1>
       <section className="moment">
-        <div className="art"><Landscape minutes={now??data.preview}/></div>
+        {hero.id&&heroRoutine&&!resume&&<div className="paceTrack" aria-hidden="true">{Array.from({length:32},(_,i)=><i key={i} data-lit={i<32*(1-hero.seconds/(hero.every*60))}/>)}</div>}
         <div className="line"><span className="eyebrow"><i/>{!hero.id?"Your pace":resume?"Paused":hero.seconds===0?"Due now":"Next reminder"}</span>
         {hero.id&&<button className="editpill" onClick={onMore}><Pencil size={14}/> Manage</button>}</div>
         {hero.id?<><button className="heroTitle" onClick={onMore}>{hero.name}</button>
@@ -569,7 +575,7 @@ review:ReactNode
         <div className="heroActions">
           <button onClick={onDone}>{resume?<Play size={16}/>:<Check size={17}/>}{resume?"Resume":"Mark done"}</button>
           {!resume&&<button onClick={onSnooze}><ClockIcon size={16}/>Snooze</button>}
-          <button aria-label="More reminder actions" onClick={onMore}><Ellipsis size={18}/></button>
+
         </div></>:<><h2 className="heroTitle">No reminders yet</h2><p className="text-sm">What would you like to remember?</p>
           <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create target</button></div></>}
       </section>
@@ -888,7 +894,7 @@ function SheetBody(props: {
       <SheetFrame titleId={props.titleId} title={hero.name} description={everyLabel(hero.every)}>
         <div className="flex flex-col gap-2">
           <Button variant="secondary" className="w-full" onClick={() => props.onSnooze()}>
-            Snooze 5 min
+            Snooze {data.routines.find(r=>r.id===hero.id)?.snoozeMin??data.snoozeMin} min
           </Button>
           {data.routines.some((routine) => routine.id === hero.id) && (
             <Button
@@ -1042,7 +1048,7 @@ function SheetBody(props: {
           Mark done
         </Button>
         <Button variant="secondary" className="w-full" onClick={() => props.onSnooze()}>
-          Snooze 5 min
+          Snooze {data.routines.find(r=>r.id===hero.id)?.snoozeMin??data.snoozeMin} min
         </Button>
         <Button variant="destructive" className="w-full" onClick={props.onSkip}>
           Skip this time
@@ -1128,7 +1134,11 @@ function CreateForm({
     commit({...data,extras:existing?data.extras.map(t=>t.id===existing.id?{...e,id:t.id}:t):[e,...data.extras]})
     onClose();notify(existing?"Changes saved.":"Target added.")
   }
-  const [interval, setInterval] = useState(String(edit && current ? current.every : 30))
+  const initialEvery=current?.every??30
+  const [hours,setHours]=useState(String(Math.floor(initialEvery/60)))
+  const [minutes,setMinutes]=useState(String(initialEvery%60))
+  const interval=Number(hours)*60+Number(minutes)
+  const validInterval=/^\d*$/.test(hours)&&/^\d*$/.test(minutes)&&Number.isSafeInteger(interval)&&interval>0&&interval<=1440
   const [mode, setMode] = useState(current?.mode ?? "fixed")
   const timeField=(m:number)=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")
   const [startAt,setStartAt]=useState(timeField(current?.windowStart??660))
@@ -1159,10 +1169,11 @@ function CreateForm({
     }
     if (type === "repeat") {
       const n = Number(interval)
-      if (!Number.isInteger(n) || n < 1) {
-        notify("Choose a whole number of minutes.")
+      if (!validInterval) {
+        notify("Enter a duration from 1 minute to 24 hours.")
         return
       }
+      if(!/^\d+$/.test(grace)||!/^\d+$/.test(snoozeFor)||!Number.isSafeInteger(+grace)||!Number.isSafeInteger(+snoozeFor)||+snoozeFor<1||+grace>1440||+snoozeFor>1440)return notify("Use whole minutes up to 24 hours. Snooze must be at least one minute.")
       if(!startAt||!endAt|| (repeat==="Selected days"&&!weekdays.length))return notify("Choose a time window and at least one day.")
       const routine=makeRoutine({
         ...current,id:current?.id??("r-"+Date.now().toString(36)),snoozedUntil:0,snoozedSlot:0,
@@ -1275,17 +1286,11 @@ function CreateForm({
         {type==="once"&&<label className="mt-4 block">Date and time<input className="field mt-2" type="datetime-local" required value={when} onChange={e=>setWhen(e.target.value)}/></label>}
         {type === "repeat" && (
           <>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {[15, 30, 45, 60, 120].map((minutes) => (
-                <button key={minutes} type="button" className={cn("chip", interval === String(minutes) && "chip-on")} onClick={() => setInterval(String(minutes))}>
-                  {minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`}
-                </button>
-              ))}
-            </div>
-            <label className="mt-4 block">
-              <span className="mb-2 block text-sm font-medium">Every (minutes)</span>
-              <input className="field" inputMode="numeric" value={interval} onChange={(e) => setInterval(e.target.value)} />
-            </label>
+            <fieldset className="repeatFields"><legend>Repeat every</legend>
+             <div className="twin"><label>Hours<input inputMode="numeric" className="field" placeholder="0" value={hours} onFocus={e=>e.target.select()} onChange={e=>setHours(e.target.value)}/></label>
+             <label>Minutes<input inputMode="numeric" className="field" placeholder="0" value={minutes} onFocus={e=>e.target.select()} onChange={e=>setMinutes(e.target.value)}/></label></div>
+             <p aria-live="polite">{validInterval?everyLabel(interval):"Enter 1 minute to 24 hours using whole numbers."}</p>
+            </fieldset>
             <div className="mt-4 flex gap-2">
               <button type="button" className={cn("chip", mode === "fixed" && "chip-on")} onClick={() => setMode("fixed")}>
                 Fixed times
@@ -1304,7 +1309,7 @@ function CreateForm({
                 <input className="field" type="time" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
               </label>
             </div>
-            <p className="mt-3 text-sm text-muted-foreground">{mode==="rolling"?"The next interval starts when you finish. Reminders stop at the end of the window.":windowCopy(startAt,endAt,Number(interval)||30,firstAfter).replace("every day","per window")}</p>
+            <p className="mt-3 text-sm text-muted-foreground">{!validInterval||!startAt||!endAt?"Choose an interval and window to preview your schedule.":firstAfter&&interval>((minutesOf(endAt)-minutesOf(startAt)+1440)%1440||1440)?"No reminder fits. Extend the window or choose At the start.":mode==="rolling"?"The next interval starts when you finish. Reminders stop at the end of the window.":windowCopy(startAt,endAt,Number(interval)||30,firstAfter).replace("every day","per window")}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" className={cn("chip", firstAfter && "chip-on")} onClick={() => setFirstAfter(true)}>
                 After the first interval
@@ -1571,7 +1576,7 @@ function Updates({data}:{data:PaceData}){
  const [busy,setBusy]=useState(false)
  const [available,setAvailable]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
- const current=import.meta.env.VITE_PACE_VERSION||"1.1.0"
+ const current=import.meta.env.VITE_PACE_VERSION||"1.2.0"
  async function check(){
   setAvailable("")
   if(!navigator.onLine){setMessage("Offline. Connect to check for updates.");return}

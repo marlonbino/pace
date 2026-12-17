@@ -24,6 +24,7 @@ try{
  const initial=await theme()
  await page.locator(".mast button[aria-label^=Switch]").click()
  await wait(850)
+ assert.equal(await page.locator(".moment").evaluate(el=>getComputedStyle(el).backgroundImage),"none")
  assert.notEqual(await theme(),initial)
  for (const label of ["Stretch","Walk","Write"]){
   await click("New target")

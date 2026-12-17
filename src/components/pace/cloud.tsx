@@ -27,6 +27,11 @@ async function api(action:string,account?:Account|null,body:Record<string,unknow
  if(!response.ok)throw Object.assign(Error(result.error||"Cloud unavailable"),{status:response.status})
  return result
 }
+export async function fileProof(owner:string,digest:string,mac?:string){
+ const account=activeAccount()
+ if(!account||account.id!==owner)throw Error("Sign in to the original account.")
+ return api(mac===undefined?"stamp":"verifyFile",account,{digest,mac})
+}
 export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=>void,ready:boolean){
  const [status,setStatus]=useState(()=>account&&meta(account.id).revision?"Last sync · v"+meta(account.id).revision:"Saved on this device")
  const [versions,setVersions]=useState<Backup[]>([])

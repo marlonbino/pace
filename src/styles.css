@@ -737,3 +737,32 @@ textarea.field {
 .welcome>form button{display:block;width:100%;min-height:48px;font-size:15px;font-weight:500}
 .welcome .continue{background:var(--foreground);color:var(--background);border-radius:14px;margin-top:26px}
 .welcome>form .linkish{border-top:1px solid var(--border);margin-top:20px;padding-top:13px}
+
+.repeatFields{margin-top:20px;min-width:0}
+.repeatFields legend{font-size:17px;font-weight:600;letter-spacing:-.025em}
+.repeatFields .twin{margin-top:10px}
+.repeatFields label{font-size:14px;font-weight:500}
+.repeatFields .field{display:block;margin-top:4px;width:100%;font-size:20px;font-variant-numeric:tabular-nums}
+.repeatFields p{color:var(--accent);font-size:14px;margin-top:8px}
+.device .moment,.device .score{background:var(--card);color:var(--foreground);border:1px solid var(--border);box-shadow:none}
+.device .moment{padding:15px 17px 17px}
+.device .moment .clock [data-sec],.device .score strong{color:var(--foreground)}
+.device .moment .clock [data-colon]{color:var(--muted-foreground)}
+.device .moment .editpill{background:var(--muted);border:none;color:var(--foreground)}
+.device .moment .subdue,.device .score p,.device .score small,.device .numbers{color:var(--muted-foreground)}
+.device .numbers{border-color:var(--border)}
+.device .dial strong{background:var(--card)}
+.device .heroActions button{background:var(--muted);color:var(--foreground);border:1px solid var(--border)}
+.device .heroActions button:first-child{background:var(--foreground);color:var(--background);border-color:transparent}
+.device .eyebrow i{background:var(--sage);box-shadow:none}
+.paceTrack{display:flex;align-items:end;gap:3px;width:100%;height:13px;position:absolute;left:0;bottom:0;opacity:.9}
+.paceTrack i{background:var(--border);height:4px;flex:1}
+.paceTrack i[data-lit=true]{background:var(--sage)}
+.device .moment:has(.paceTrack){padding-bottom:22px}
+.profilePic,.navPhoto,.navPhoto svg{width:100%;height:100%;object-fit:cover;display:block}
+.navPhoto{width:24px;height:24px;border-radius:50%;overflow:hidden}
+.device .nav button.on .navPhoto svg{padding:0;width:100%;height:100%}
+.device .nav button.on .navPhoto{outline:2px solid var(--accent);outline-offset:1px}
+.device .mast button:has(.profilePic){border-radius:50%}
+.portrait{font-size:22px;font-weight:600}
+.device .score .numbers button:disabled{opacity:.8}
