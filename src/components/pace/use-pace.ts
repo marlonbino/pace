@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { loadPrivatePace, savePrivatePace } from "@/lib/pace.functions"
+
 import {
   armPace,
   initialData,
   loadPace,
-  parsePace,
+
   savePace,
   tick,
   zoneDate,
@@ -27,13 +27,7 @@ export function usePace(userId: string | null, authReady: boolean) {
   const commit = useCallback((next: PaceData, save = true) => {
     dataRef.current = next
     setData(next)
-    if (!save || next.routineDueAt <= 0) return
-    savePace(next, userRef.current)
-    const id = userRef.current
-    if (!id) return
-    void savePrivatePace({ data: next }).catch(() => {
-      /* this device still has the record */
-    })
+    if (save) savePace(next,userRef.current)
   }, [])
 
   const stopMotion = useCallback(() => {
@@ -44,7 +38,7 @@ export function usePace(userId: string | null, authReady: boolean) {
 
   useEffect(() => {
     if (!authReady) return
-    let cancel = false
+
     const stored = loadPace(userId)
     const local = armPace({
       ...(stored ?? { ...initialData, onboarded: false }),
@@ -54,19 +48,6 @@ export function usePace(userId: string | null, authReady: boolean) {
     setData(local)
     setNow(zoneMinutes(new Date(), local.timeZone))
     setDateLabel(zoneDate(new Date(), local.timeZone))
-    if (!userId || stored) return
-    void loadPrivatePace()
-      .then((remote) => {
-        if (cancel || !remote || typeof remote !== "object") return
-        const next = armPace({ ...parsePace(remote as PaceData), live: true })
-        dataRef.current = next
-        setData(next)
-        savePace(next, userId)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancel = true
-    }
   }, [authReady, userId])
 
   useEffect(() => {
@@ -82,7 +63,7 @@ export function usePace(userId: string | null, authReady: boolean) {
       })
     }, 1000)
     const save = () => {
-      if (dataRef.current.routineDueAt > 0) savePace(dataRef.current, userRef.current)
+      if (dataRef.current.onboarded) savePace(dataRef.current, userRef.current)
     }
     window.addEventListener("pagehide", save)
     return () => {

@@ -1,6 +1,6 @@
 {
-  "appId": "com.marlonbino.pace.beta",
-  "appName": "Pace",
+  "appId": "com.marlonbino.pace.cloudbeta",
+  "appName": "Pace Cloud",
   "webDir": "mobile-dist",
   "android": {
     "adjustMarginsForEdgeToEdge": "force"

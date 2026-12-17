@@ -23,10 +23,12 @@ jobs:
           java-version: '21'
       - name: Bundle Pace
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader playwright-core@1.56.1
           node --experimental-strip-types src/lib/schedule.test.ts
           node --experimental-strip-types src/lib/routines.test.ts
           VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          grep -Fq '.px-6' mobile-dist/assets/*.css
+          node mobile/layout.mjs
           npm pkg set dependencies.@capacitor/local-notifications=7
           npx cap add android
           npx cap sync android
@@ -56,6 +58,6 @@ jobs:
           name: Pace-beta
       - run: |
           sha256sum -c Pace-beta.apk.sha256
-          gh release create "android-beta-$GITHUB_RUN_NUMBER" Pace-beta.apk Pace-beta.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Pace Android beta $GITHUB_RUN_NUMBER" --notes "Test build with a temporary debug signature. Local storage only. Export data before uninstalling or changing builds. Reopen periodically to replenish notifications. Locked-device alerts have not been verified."
+          gh release create "android-beta-$GITHUB_RUN_NUMBER" Pace-beta.apk Pace-beta.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Pace Android beta $GITHUB_RUN_NUMBER" --notes "Pace Cloud beta. Installs alongside the original. Includes Calendar, corrected mobile styling and optional Neon backup under You. Work offline and reopen online to sync. Temporary debug signature. Export before changing builds. Physical-device alerts unverified."
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,31 @@
+import {chromium} from 'playwright-core'
+import {preview} from 'vite'
+import assert from 'node:assert/strict'
+const server=await preview({configFile:'mobile/vite.config.mjs',preview:{port:4173,host:'127.0.0.1',strictPort:true}})
+const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']})
+try{
+ const page=await browser.newPage({viewport:{width:360,height:800}})
+ page.setDefaultTimeout(5500)
+ page.on('pageerror',e=>console.error(e.message))
+ await page.goto("http://127.0.0.1:4173")
+ const click=name=>page.getByRole('button',{name,exact:true}).click()
+ await click('Keep the sample')
+ await page.getByRole('dialog').waitFor({state:'hidden'})
+ const mark=page.getByRole('button',{name:'Mark done',exact:true})
+ await mark.waitFor()
+ const rect=await mark.boundingBox()
+ assert.ok(rect.x>=15&&rect.height>=40,'Missing shared mobile spacing or button height')
+ await click('Calendar')
+ await click('Next month')
+ await click('Previous month')
+ await page.keyboard.press('Escape')
+ await click('Targets')
+ await page.getByPlaceholder('Search').waitFor()
+ await click('You')
+ await page.getByPlaceholder('Email address').waitFor()
+ await page.context().setOffline(true)
+ await click('Today')
+ await mark.click()
+ await page.getByText('Undo',{exact:true}).waitFor()
+ console.log('Mobile bundle layout, calendar, account and offline check-in passed')
+}finally{await browser.close();server.httpServer.close()}

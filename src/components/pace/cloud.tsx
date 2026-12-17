@@ -1,0 +1,157 @@
+import {useEffect,useRef,useState} from "react"
+import {armPace,parsePace,type PaceData} from "@/lib/pace"
+import {storageKey} from "@/lib/schedule"
+
+type Account={id:string,email:string,token?:string}
+type Backup={revision:number,saved_at?:string,document?:PaceData}
+const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
+const accountKey="pace.account.v1"
+const base=mobile?"https://pace-sigma-ten.vercel.app":""
+export function activeAccount():Account|null{
+  try{return JSON.parse(localStorage.getItem(accountKey)||"null")}catch{return null}
+}
+const metaKey=(id:string)=>"pace.sync."+id
+function meta(id:string){return JSON.parse(localStorage.getItem(metaKey(id))||'{"revision":0,"base":""}')}
+function snapshot(d:PaceData){
+ const {seconds,water,book,doneCount,missed,preview,live,promptedKey,...record}=d
+ return JSON.stringify(record,(_key,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
+}
+function remember(id:string,b:Backup,d:PaceData){
+ localStorage.setItem(metaKey(id),JSON.stringify({revision:b.revision,base:snapshot(d),at:b.saved_at}))
+}
+async function api(action:string,account?:Account|null,body:Record<string,unknown>={}){
+ if(!navigator.onLine)throw Error("Offline · changes stay on this device")
+ const response=await fetch(base+"/api/cloud",{method:"POST",headers:{"Content-Type":"application/json",...(account?.token?{Authorization:"Bearer "+account.token}:{})},credentials:mobile?"omit":"same-origin",cache:"no-store",signal:AbortSignal.timeout(15000),body:JSON.stringify({action,owner:account?.id,...body})})
+ const result=await response.json()
+ if(!response.ok)throw Object.assign(Error(result.error||"Cloud unavailable"),{status:response.status})
+ return result
+}
+export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=>void,ready:boolean){
+ const [status,setStatus]=useState("Local only")
+ const [conflict,setConflict]=useState<Backup|null>(null)
+ const [expired,setExpired]=useState(false)
+ const [busy,setBusy]=useState(false)
+ const lock=useRef(false)
+ const latest=useRef(data)
+ latest.current=data
+ const key=snapshot(data)
+ const info=(b:Backup)=>setStatus("Backed up · "+new Date(b.saved_at!).toLocaleString())
+ function restore(a:Account,b:Backup){
+   const d=armPace({...parsePace(b.document!),live:true,onboarded:true})
+   localStorage.setItem(storageKey(a.id),JSON.stringify(d))
+   remember(a.id,b,d)
+   return d
+ }
+ async function run(work:()=>Promise<void>){
+  if(lock.current)return
+  lock.current=true
+  setBusy(true)
+  try{await work()}catch(e:any){
+   if(e.status===401&&account)setExpired(true)
+   setStatus(e.status?e.message:"Saved locally · "+(e.message||"retry when online"))
+  }finally{lock.current=false;setBusy(false)}
+ }
+ async function sync(force?:"local"|"cloud"){
+  if(!ready||!account||expired||(!force&&conflict))return
+  if(!navigator.onLine){setStatus("Offline · changes stay on this device");return}
+  await run(async()=>{
+   if(activeAccount()?.id!==account.id)return
+   const b:Backup=await api("read",account)
+   if(activeAccount()?.id!==account.id)return
+   const m=meta(account.id)
+   const d=latest.current
+   const changed=m.base!==snapshot(d)
+   if(force&&conflict?.revision!==b.revision){setConflict(b);setStatus("The backup changed again. Review the newer copy.");return}
+   if(b.revision!==m.revision&&changed&&!force){setConflict(b);setStatus("Both copies changed. Choose one below.");return}
+   if(force==="cloud"||(!force&&b.revision!==m.revision)){
+    if(!b.document)throw Error("No remote backup found.")
+    localStorage.setItem("pace.recovery."+account.id,JSON.stringify(d))
+    commit(restore(account,b))
+    info(b)
+   }else if(changed||force==="local"||!b.revision){
+    if(force==="local"&&b.document)localStorage.setItem("pace.recovery."+account.id,JSON.stringify(b.document))
+    const saved=await api("save",account,{revision:b.revision,document:d})
+    remember(account.id,saved,d)
+    info(saved)
+   }else info(b)
+   setConflict(null)
+  })
+ }
+ useEffect(()=>{
+  const check=(e:StorageEvent)=>{if(e.key===accountKey)location.reload()}
+  window.addEventListener("storage",check)
+  return ()=>window.removeEventListener("storage",check)
+ },[])
+ const syncRef=useRef(sync)
+ syncRef.current=sync
+ useEffect(()=>{
+  if(!ready||!data.onboarded)return
+  try { localStorage.setItem(storageKey(account?.id??null),JSON.stringify(data)) }catch{setStatus("Storage full. Export your data.")}
+  if(!account)return
+  const timer=setTimeout(()=>void syncRef.current(),1200)
+  return ()=>clearTimeout(timer)
+ },[account?.id,key,ready])
+ useEffect(()=>{
+  if(!account)return
+  const refresh=()=>{if(document.visibilityState==="visible")void syncRef.current()}
+  const offline=()=>setStatus("Offline · changes stay on this device")
+  const interval=setInterval(refresh,45000)
+  window.addEventListener("online",refresh)
+  window.addEventListener("offline",offline)
+  document.addEventListener("visibilitychange",refresh)
+  return ()=>{clearInterval(interval);window.removeEventListener("online",refresh);window.removeEventListener("offline",offline);document.removeEventListener("visibilitychange",refresh)}
+ },[account?.id])
+ function login(action:string,email:string,password:string){
+  void run(async()=>{
+   if(account&&email.toLowerCase()!==account.email.toLowerCase())throw Error("Use the same email or sign out first.")
+   const a:Account=await api(action,null,{email,password})
+   const b:Backup=await api("read",a)
+   const cached=localStorage.getItem(storageKey(a.id))
+   if(!cached){
+    if(b.document)restore(a,b)
+    else{
+     const d=latest.current
+     const saved=await api("save",a,{revision:0,document:d})
+     localStorage.setItem(storageKey(a.id),JSON.stringify(d))
+     remember(a.id,saved,d)
+    }
+   }
+   localStorage.setItem(accountKey,JSON.stringify(a))
+   location.reload()
+  })
+ }
+ function logout(){
+  void run(async()=>{
+   if(!confirm("Sign out and return to this device’s separate local workspace? Unsynced account data remains here for your next sign-in."))return
+   if(navigator.onLine)try{await api("logout",account)}catch{}
+   localStorage.removeItem(accountKey)
+   location.reload()
+  })
+ }
+ return {account,status,expired,busy,login,logout,sync,conflict}
+}
+export function AccountPanel({cloud}:{cloud:ReturnType<typeof useCloud>}){
+ const {account,status,expired,busy,login,logout,sync,conflict}=cloud
+ const [register,setRegister]=useState(false)
+ return <section className="my-6 border-y border-border py-5">
+ <h2 className="font-medium">Account &amp; backup</h2>
+ {account&&<p className="mt-2 break-all">{account.email}</p>}
+ <p aria-live="polite" className="my-2 text-sm text-muted-foreground">{busy?"Connecting…":status}</p>
+ {(!account||expired)?<form className="grid gap-3" onSubmit={e=>{
+  e.preventDefault()
+  const form=new FormData(e.currentTarget)
+  login(register?"register":"login",String(form.get("email")).trim(),String(form.get("password")))
+ }}>
+ <p className="text-sm">Work offline. Changes sync when Pace is open and online. A new account backs up this workspace. Signing in restores an existing account separately.</p>
+ <input required className="field" type="email" name="email" aria-label="Email" placeholder="Email address" defaultValue={account?.email} autoComplete="email"/>
+ <input required className="field" name="password" type="password" minLength={10} maxLength={128} aria-label="Password" placeholder="Password · 10 or more characters" autoComplete={register?"new-password":"current-password"}/>
+ <button className="rounded-xl bg-foreground py-3 text-background" disabled={busy}>{register?"Create account & back up":"Sign in"}</button>
+ {!account&&<button type="button" className="py-2 underline" onClick={()=>setRegister(!register)}>{register?"Already registered? Sign in":"Create a Pace account"}</button>}
+ </form>:conflict?<div className="grid gap-3">
+ <p>Cloud copy · {conflict.saved_at?new Date(conflict.saved_at).toLocaleString():"empty"}. Export this device’s copy below before choosing.</p>
+ <button className="chip" disabled={busy} onClick={()=>confirm("Replace the online copy with this device?")&&void sync("local")}>Keep this device</button>
+ {conflict.document&&<button className="chip" disabled={busy} onClick={()=>confirm("Replace this workspace with the online copy?")&&void sync("cloud")}>Restore cloud copy</button>}
+ </div>:<button disabled={busy} className="chip" onClick={()=>void sync()}>Sync now</button>}
+ {account&&<button className="ml-2 py-3 underline" disabled={busy} onClick={logout}>Sign out</button>}
+ </section>
+}

@@ -22,8 +22,8 @@ import { Bar, BarChart, Cell, ResponsiveContainer, XAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Landscape } from "@/components/pace/landscape"
 import { usePace } from "@/components/pace/use-pace"
-import { useCurrentUserState } from "@/lib/auth/use-current-user"
-import { deletePrivatePace } from "@/lib/pace.functions"
+import { AccountPanel,activeAccount,useCloud } from "./cloud"
+
 import {
   applyRecovery,
   armPace,
@@ -196,9 +196,9 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
 }
 
 export function PaceApp() {
-  const { user, isPending } = useCurrentUserState()
-  const userId = user && !user.isDevFallback ? user.id : null
-  const pace = usePace(userId, !isPending)
+  const [account]=useState(activeAccount)
+  const pace = usePace(account?.id??null,true)
+  const cloud=useCloud(account,pace.data,pace.commit,pace.now!==null)
   const { data, now, dateLabel, markPrompted } = pace
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const [tab, setTab] = useState<Tab>("today")
@@ -266,12 +266,12 @@ export function PaceApp() {
 
   const planKey = JSON.stringify([data.routines,data.extras,data.quietStart,data.quietEnd,data.timeZone,data.onboarded])
   useEffect(()=>{
-    if (!import.meta.env.VITE_PACE_ANDROID || !data.onboarded) return
+    if (!import.meta.env.VITE_PACE_ANDROID || !data.onboarded || now===null) return
     const refresh = ()=>window.dispatchEvent(new CustomEvent("pace-plan",{detail:data}))
     refresh()
     window.addEventListener("focus",refresh)
     return ()=>window.removeEventListener("focus",refresh)
-  },[planKey])
+  },[planKey,now===null])
   function enableAlerts() {
     if(import.meta.env.VITE_PACE_ANDROID){window.dispatchEvent(new Event("pace-permission"));return}
     if (typeof Notification === "undefined") {
@@ -356,7 +356,7 @@ export function PaceApp() {
     ) : tab === "rhythm" ? (
       <Rhythm data={data} rate={rate} />
     ) : (
-      <You
+      <You cloud={cloud}
         data={data}
         commit={pace.commit}
         onReminder={() => setSheet({ kind: "reminder" })}
@@ -523,7 +523,7 @@ function Today({
       <p className="mt-0.5 text-sm text-muted-foreground">
         {dateLabel || "Today"}
         <button type="button" className="ml-3 font-medium text-foreground" onClick={onAgenda}>
-          Agenda
+          Calendar
         </button>
         <button type="button" className="ml-3 font-medium text-foreground" onClick={onBriefing}>
           Briefing
@@ -777,12 +777,14 @@ function heatCells(events: PaceData["events"]) {
 }
 
 function You({
+  cloud,
   data,
   commit,
   onReminder,
   onAlerts,
   notify,
 }: {
+  cloud: ReturnType<typeof useCloud>
   data: PaceData
   commit: (next: PaceData, save?: boolean) => void
   onReminder: () => void
@@ -801,6 +803,7 @@ function You({
       <p className="mt-1 text-sm text-muted-foreground">
         {data.timeZone === "local" ? "This device's time" : "Nairobi time"}
       </p>
+      <AccountPanel cloud={cloud}/>
       <label className="mt-8 block">
         <span className="mb-2 block text-sm font-medium">Name</span>
         <input
@@ -891,12 +894,12 @@ function You({
       </label>
       <h2 className="mt-8 text-base font-medium">Alerts</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        {import.meta.env.VITE_PACE_ANDROID ? "Android beta · On-device data. Enable notifications for up to 128 upcoming reminders. Reopen regularly to refresh. Delivery may be delayed." : "Browser alerts depend on Pace staying active. Background delivery can be delayed."}
+        {import.meta.env.VITE_PACE_ANDROID ? "Android beta · Optional online backup. Enable notifications for up to 128 upcoming reminders. Reopen regularly to refresh. Delivery may be delayed." : "Browser alerts depend on Pace staying active. Background delivery can be delayed."}
       </p>
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
       </Button>
-      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-1/Pace-beta.apk">Download Pace for Android · local beta</a>}
+      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-1/Pace-beta.apk">Download first beta · offline only</a>}
       <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>
         Preview a reminder
       </Button>
@@ -904,22 +907,17 @@ function You({
         variant="ghost"
         className="mt-6 w-full text-muted-foreground"
         onClick={() => {
-          const typed = window.prompt("Type delete to remove the signed-in copy and clear this device.")
-          if (typed !== "delete") return
-          void deletePrivatePace()
-            .catch(() => undefined)
-            .finally(() => {
-              commit(armPace(emptyPace(data.displayName)))
-              notify("This device was cleared.")
-            })
+          if (window.confirm("Clear local guest data?")) commit(armPace(emptyPace(data.displayName)))
         }}
+        disabled={!!cloud.account}
       >
-        Delete pace on this device
+        Clear guest workspace
       </Button>
       <Button
         variant="ghost"
         className="mt-2 w-full text-muted-foreground"
         onClick={() => {
+          if(cloud.account){notify("Sign out before resetting demo data.");return}
           commit(armPace({ ...initialData }))
           notify("Started clean. Demo targets are back.")
         }}
@@ -1069,7 +1067,7 @@ function SheetBody(props: {
   }
   if (sheet.kind === "agenda") {
     return (
-      <SheetFrame titleId={props.titleId} title="Agenda" description="Recorded activity and scheduled reminders. Rolling routines show the next reminder only.">
+      <SheetFrame titleId={props.titleId} title="Calendar" description="Recorded activity and scheduled reminders. Rolling routines show the next reminder only.">
         <Month data={data}/>
       </SheetFrame>
     )

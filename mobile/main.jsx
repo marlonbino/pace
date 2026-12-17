@@ -10,6 +10,7 @@ import {LocalNotifications as alarms} from '@capacitor/local-notifications'
 import {planned} from '@/lib/planned'
 import {inQuietHours,zoneParts} from '@/lib/schedule'
 
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&latest)window.dispatchEvent(new CustomEvent("pace-plan",{detail:latest}))})
 let queue=Promise.resolve(),previous=''
 async function sync(data){
  const zone=data.timeZone==='local'?Intl.DateTimeFormat().resolvedOptions().timeZone:data.timeZone

@@ -297,7 +297,7 @@ export function withClock(d: PaceData, now = Date.now()): PaceData {
 }
 
 export function armPace(d: PaceData, now = Date.now()): PaceData {
-  const routines = (d.routines.length ? d.routines : legacyRoutines(d)).map((routine) =>
+  const routines = (d.routines ?? legacyRoutines(d)).map((routine) =>
     routine.dueAt > 0 ? routine : { ...routine, dueAt: now + Math.max(0, routine.leadSec) * 1000, countedFrom: routine.countedFrom || now },
   )
   return withClock({ ...d, routines }, now)
@@ -718,7 +718,7 @@ export function parsePace(o: Partial<PaceData>): PaceData {
       ? o.extras.filter(isExtra).filter((extra) => extra.type !== "repeat" || (Array.isArray(o.routines) && o.routines.length > 0)).slice(0, 40)
       : initialData.extras,
     promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
-    events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 400) : [],
+    events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 10000) : [],
     scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
     theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" || o.theme === "time" ? o.theme : "time",
     timeZone: zone === "local" ? "local" : zone,
@@ -773,7 +773,7 @@ export function savePace(data: PaceData, userId: string | null = null) {
 }
 
 function parseRoutines(o: Partial<PaceData>): Routine[] {
-  if (Array.isArray(o.routines) && o.routines.length) {
+  if (Array.isArray(o.routines)) {
     return o.routines
       .filter((routine) => routine && typeof routine.id === "string" && typeof routine.name === "string")
       .slice(0, 40)
