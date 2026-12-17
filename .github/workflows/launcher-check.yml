@@ -1,0 +1,26 @@
+name: Inspect published Pace icons
+on:
+  push:
+    paths: ['.github/workflows/launcher-check.yml']
+permissions:
+  contents: read
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          for tag in v0.3.1-beta.4 v0.4.0-beta.6; do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Pace-beta.apk*' --dir "$tag"
+            (cd "$tag" && sha256sum -c Pace-beta.apk.sha256)
+            apk="$tag/Pace-beta.apk"
+            unzip -Z1 "$apk" | grep 'launcher' | head -30
+            for path in res/mipmap-xxxhdpi-v4/ic_launcher.png res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png res/mipmap-xxxhdpi-v4/ic_launcher.webp; do
+              if unzip -Z1 "$apk" | grep -Fqx "$path"; then
+                echo "ICON_$tag:$path:$(unzip -p "$apk" "$path" | base64 -w0):ENDICON"
+              fi
+            done
+            "$aapt" dump xmltree "$apk" res/mipmap-anydpi-v26/ic_launcher.xml || true
+          done
