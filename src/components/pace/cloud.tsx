@@ -75,7 +75,7 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
     remember(account.id,saved,d)
     info(saved)
    }else info(b)
-   setVersions([])
+   if(changed||force||b.revision!==m.revision)setVersions([])
    setConflict(null)
   })
  }
@@ -88,9 +88,29 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
   if(!ready||!data.onboarded)return
   try{
    localStorage.setItem(storageKey(account?.id??null),JSON.stringify(data))
-   if(account&&meta(account.id).base!==key)setStatus(navigator.onLine?"Saved locally · ready to sync":"Offline · saved locally")
+   if(account&&meta(account.id).base!==key)setStatus(navigator.onLine?"Saved locally · sync pending":"Offline · saved locally")
   }catch{setStatus("Storage full. Export your data.")}
  },[account?.id,key,ready])
+ const syncRef=useRef(sync)
+ syncRef.current=sync
+ useEffect(()=>{
+  if(!ready||!account||expired||conflict)return
+  const refresh=()=>{if(navigator.onLine&&document.visibilityState==="visible")void syncRef.current()}
+  const offline=()=>setStatus("Offline · saved locally")
+  if(!navigator.onLine)offline()
+  const first=setTimeout(refresh,1600)
+  const periodic=setInterval(refresh,60000)
+  window.addEventListener("online",refresh)
+  window.addEventListener("offline",offline)
+  document.addEventListener("visibilitychange",refresh)
+  return ()=>{
+   clearTimeout(first)
+   clearInterval(periodic)
+   window.removeEventListener("online",refresh)
+   window.removeEventListener("offline",offline)
+   document.removeEventListener("visibilitychange",refresh)
+  }
+ },[account?.id,key,ready,expired,conflict])
  function history(){
   if(!account)return
   void run(async()=>{
@@ -100,7 +120,7 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
   })
  }
  function recover(revision:number){
-  if(!account||!confirm("Restore version "+revision+" on this device? Export any unsynced work first. Use Sync now to make this the newest backup."))return
+  if(!account||!confirm("Restore version "+revision+" on this device? Export any unsynced work first. It will sync as the newest backup when online."))return
   void run(async()=>{
    const prior=snapshot(latest.current)
    const b=await api("version",account,{revision})
@@ -108,7 +128,7 @@ export function useCloud(account:Account|null,data:PaceData,commit:(d:PaceData)=
    localStorage.setItem("pace.recovery."+account.id,JSON.stringify(latest.current))
    commit(armPace({...parsePace(b.document),live:true,onboarded:true}))
    setVersions([])
-   setStatus("Restored locally · sync to back up")
+   setStatus("Restored locally · sync pending")
   })
  }
  function login(action:string,email:string,password:string){
@@ -152,7 +172,7 @@ export function AccountPanel({cloud}:{cloud:ReturnType<typeof useCloud>}){
   const form=new FormData(e.currentTarget)
   login(register?"register":"login",String(form.get("email")).trim(),String(form.get("password")))
  }}>
- <p className="text-sm">Sign-in is optional. Work offline and tap Sync now when online. A new account backs up this workspace. Signing in restores an existing account separately.</p>
+ <p className="text-sm">Sign-in is optional. Work offline. While Pace is open, your account syncs automatically when online. A new account backs up this workspace. Signing in restores an existing account separately.</p>
  <input required className="field" type="email" name="email" aria-label="Email" placeholder="Email address" defaultValue={account?.email} autoComplete="email"/>
  <input required className="field" name="password" type="password" minLength={10} maxLength={128} aria-label="Password" placeholder="Password · 10 or more characters" autoComplete={register?"new-password":"current-password"}/>
  <button className="rounded-xl bg-foreground py-3 text-background" disabled={busy}>{register?"Create account & back up":"Sign in"}</button>

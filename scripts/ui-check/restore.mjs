@@ -20,14 +20,20 @@ async function session(register){
 }
 try{
  const one=await session(true)
- await one.getByText(/Last backup/).waitFor()
+ await one.getByText(/Last backup|Backed up/).waitFor()
+ await one.waitForFunction(async()=>!!(await caches.match('/')))
  await one.context().setOffline(true)
+ await one.reload({waitUntil:"domcontentloaded"})
+ await one.getByRole("button",{name:"You",exact:true}).click()
+ console.log("Signed-in offline reload passed")
  await one.getByRole('textbox',{name:'Name',exact:true}).fill('Offline transfer test')
  await one.getByRole('textbox',{name:'Name',exact:true}).blur()
  await one.getByText(/Offline ·/).waitFor()
  await one.context().setOffline(false)
- await one.getByRole('button',{name:'Sync now'}).click()
+
  await one.getByText(/Backed up/).waitFor()
+ await one.getByText("Previous backups").click()
+ await one.getByText(/Restore v1 /).waitFor()
  const two=await session(false)
  await two.getByRole('heading',{name:'Offline transfer test',exact:true}).waitFor()
  console.log('Restored an offline edit in an independent browser session')

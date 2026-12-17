@@ -38,18 +38,18 @@ node --experimental-strip-types src/lib/routines.test.ts
 | `BETTER_AUTH_URL` | Public origin for auth, injected when the app is deployed. |
 | `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` | Injected by the host for Google and other sign-in. Do not commit values. |
 
-## Pace Cloud
+## Pace 0.3.1
 
-[Web](https://pace-sigma-ten.vercel.app) · [Android beta 2](https://github.com/marlonbino/pace/releases/tag/android-beta-2)
+[Web](https://pace-sigma-ten.vercel.app) · [Android builds and checksums](https://github.com/marlonbino/pace/releases)
 
-Beta 2 installs as Pace Cloud alongside the old Pace app. Export from the original app and check the JSON file before uninstalling. If the old Android WebView cannot save a file, keep the original installed. Android prevents a separate package from reading its private data.
+A new installation starts empty. The Android bundle runs offline immediately. Open the web home page online first to cache it. Data stays on the device unless you choose an account or export it. The landscape and routines use the device time zone. Enable automatic time zone on your device to follow travel. Pace does not collect GPS coordinates.
 
-To transfer existing data, use You → Import backup on a guest device first. Create an account on the device containing the data to keep. Sign in on the second device. An existing cloud account opens separately from the guest data. Importing inside an account replaces that workspace and syncs the change. Export a copy first.
+Under You, create an account from the workspace you want to back up. Signing in to an existing account opens a separate workspace. Signed-in changes sync automatically when Pace is open and online, including on reconnect and foreground resume. Sync now triggers an immediate check. Concurrent edits require choosing a copy. Sign-out returns to the guest workspace and retains the account cache on this device. Use a trusted device.
 
-Local use is supported without registration. Signed-in edits save locally, then sync online while the app is running, including on reconnect and foreground resume. An offline device must reconnect before its edits can appear elsewhere. Concurrent edits require choosing a copy under You. There is no automatic record merge. Sign-out returns to the local guest workspace. This beta retains local account caches. Use a trusted device.
+Migration 0005 retains up to four previous revisions per account alongside the latest. You → Previous backups restores a revision locally and automatic sync saves it as a new revision. Export first to preserve unsynced changes. Local export format 3 accepts format 2 imports.
 
 The production API is src/routes/api.cloud.ts. Managed Neon Auth handles email and password independently of the legacy Grok OAuth flag, which stays off. Set DATABASE_URL to the project containing the managed neon_auth schema. Update the auth endpoint and trusted origin in src/lib/cloud.server.ts and the mobile production URL in src/components/pace/cloud.tsx for a different deployment. Only the server accesses Postgres. Migration 0004 adds the account-scoped revisioned backup table. Never ship DATABASE_URL in a client.
 
-Android uses a temporary debug signing identity. Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next seven days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
+Android uses a temporary debug signing identity. Keep the previous package installed until you have checked the transfer. These beta packages can install alongside older versions. Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next 40 days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
 
 Cloud integration tests create synthetic test accounts and check session isolation, conflict protection and offline transfer. Use a separate test Neon branch and test deployment for ongoing development.

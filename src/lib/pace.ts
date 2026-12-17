@@ -111,22 +111,7 @@ export type PaceData = {
   routines: Routine[]
 }
 
-const SAMPLE = [
-  "Review client brief",
-  "Map site structure",
-  "Create wireframes",
-  "Choose typography",
-  "Design homepage",
-  "Design product pages",
-  "Build navigation",
-  "Build contact form",
-  "Test mobile layouts",
-  "Review performance",
-  "Client review",
-  "Publish website",
-]
 
-export const sampleMilestones = SAMPLE.join("\n")
 
 export const initialData: PaceData = {
   preview: 390,
@@ -136,11 +121,11 @@ export const initialData: PaceData = {
   bookDueAt: 0,
   pausedRemainingMs: 0,
   interval: 30,
-  activityName: "Routine check",
+  activityName: "",
   paused: false,
-  seconds: 12 * 60 + 46,
-  water: 42 * 60 + 20,
-  book: 87 * 60 + 50,
+  seconds: 0,
+  water: 0,
+  book: 0,
   doneCount: 0,
   missed: 0,
   saving: 0,

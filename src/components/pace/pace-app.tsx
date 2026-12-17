@@ -30,7 +30,6 @@ import {
   clockTime,
   consistency,
   countdownLabel,
-  emptyPace,
   everyLabel,
   greetingFor,
   keepPromise,
@@ -42,7 +41,6 @@ import {
   promiseList,
   quietNow,
   removeRoutine,
-  sampleMilestones,
   skipPromise,
   snoozePromise,
   weekBars,
@@ -128,7 +126,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.3.0",
+    version: import.meta.env.VITE_PACE_VERSION || "0.3.1",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -864,20 +862,11 @@ function You({
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
       </Button>
-      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-2/Pace-beta.apk">Download Pace Cloud for Android · beta</a>}
+      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-      <Button
-        variant="ghost"
-        className="mt-6 w-full text-muted-foreground"
-        onClick={() => {
-          if (window.confirm("Clear local guest data?")) commit(armPace(emptyPace(data.displayName)))
-        }}
-        disabled={!!cloud.account}
-      >
-        Clear guest workspace
-      </Button>
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.3.0"} · Backup format 3</p>
+
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.3.1"} · Backup format 3</p>
 
     </div>
   )
@@ -1325,7 +1314,7 @@ function CreateForm({
   const [priority, setPriority] = useState(current?.priority ?? "normal")
   const [alert, setAlert] = useState(current?.alert ?? "standard")
   const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
-  const [amount, setAmount] = useState("30000")
+  const [amount, setAmount] = useState("")
   const [period, setPeriod] = useState("Monthly")
   const [goalKind, setGoalKind] = useState<"money" | "count" | "yesno">("money")
   const [days, setDays] = useState("5")
@@ -1447,7 +1436,7 @@ function CreateForm({
       >
         <label className="block">
           <span className="mb-2 block text-sm font-medium">Name</span>
-          <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={type === "goal" ? "Monthly savings" : type === "project" ? "Website redesign" : type === "once" ? "Call the client" : "Routine check"} />
+          <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Target name" />
         </label>
         {type === "repeat" && (
           <>
@@ -1571,9 +1560,7 @@ function CreateForm({
               <span className="mb-2 block text-sm font-medium">Milestones</span>
               <textarea className="field" value={milestones} onChange={(e) => setMilestones(e.target.value)} placeholder="One milestone per line" />
             </label>
-            <Button variant="secondary" className="mt-3 w-full" onClick={() => setMilestones(sampleMilestones)}>
-              Use sample milestones
-            </Button>
+
           </>
         )}
         <Button className="mt-4 w-full" type="submit">
