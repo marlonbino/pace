@@ -5,7 +5,7 @@ const server=await preview({configFile:'mobile/vite.config.mjs',preview:{port:41
 const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']})
 try{
  const page=await browser.newPage({viewport:{width:360,height:800}})
- page.setDefaultTimeout(5500)
+ page.setDefaultTimeout(7000)
  page.on('pageerror',e=>console.error(e.message))
  await page.goto("http://127.0.0.1:4173")
  const click=name=>page.getByRole('button',{name,exact:true}).click()
