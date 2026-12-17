@@ -96,13 +96,14 @@ try{
  await phone.locator(".mast").waitFor()
  const local=await page.evaluate(()=>Object.entries(localStorage).filter(([k,v])=>v.includes('"routines"')&&!k.includes("account")))
  assert.ok(local.length)
- await phone.evaluate(entries=>{for(const [key,value] of entries){
+ await phone.addInitScript(entries=>{for(const [key,value] of entries){
   const d=JSON.parse(value)
   if(!d.routines?.length)continue
   d.routines=Array.from({length:12},(_,i)=>({...d.routines[0],name:"Test "+i,id:"phone-"+i}))
   localStorage.setItem(key,JSON.stringify(d))
  }},local)
  await phone.reload({waitUntil:"domcontentloaded"})
+ await phone.locator(".heroTitle").filter({hasText:"Test"}).waitFor()
  await phone.getByRole("button",{name:"Targets",exact:true}).tap()
  const client=await phone.context().newCDPSession(phone)
  async function gesture(x,y,dx,dy){
