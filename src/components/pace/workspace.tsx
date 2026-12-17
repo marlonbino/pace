@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef,type ReactNode} from "react"
 import {BellRing,Moon,Monitor,Sun,Files,ArrowDownToLine,Upload,Check,Clock3,ChartNoAxesCombined,UserRound,ChevronRight} from "lucide-react"
-import {armPace,dateInput,parsePace,weekBars,withClock,type PaceData,type PaceEvent} from "@/lib/pace"
+import {money,armPace,dateInput,parsePace,weekBars,withClock,type PaceData,type PaceEvent} from "@/lib/pace"
 import {Depth,Roll,Face,Fan,ink,Decode} from "./interactions"
 import {AccountPanel,type useCloud} from "./cloud"
 
@@ -31,16 +31,37 @@ function stats(rows:PaceEvent[]){
  const total=kept+missed+skipped
  return {kept,missed,skipped,total,rate:total?Math.floor(kept*100/total):null}
 }
-export function Insights(props:Space){
+function TargetProgress({data}:Space){
+ const [type,pick]=useState("all")
+ const goals=[...data.extras.filter(e=>e.type==="goal"||e.type==="project"),...(data.tasks.length?[{id:"legacy1",name:data.projectName,type:"project",list:data.tasks,done:false} as const]:[]),...(data.savingName?[{id:"legacy2",name:data.savingName,type:"goal",amount:data.saving,target:data.savingTarget,goalKind:"money",done:false} as const]:[])]
+ if(!goals.length)return null
+ return <section className="pane"><div className="pair"><h2>Targets today</h2><select aria-label="Target type" value={type} onChange={e=>pick(e.target.value)}><option value="all">All types</option><option value="project">Projects</option><option value="goal">Goals</option></select></div>
+ {goals.filter(g=>type==="all"||g.type===type).map(g=>{
+ const list="list" in g?g.list:undefined
+ const amount=list?list.filter(t=>t.done).length:"amount" in g?g.amount??(g.done?1:0):g.done?1:0
+ const total=list?list.length:"target" in g?g.target||1:1
+ const cash="goalKind" in g&&g.goalKind==="money"
+ const units=(n:number)=>cash?money(n):String(n)
+ const end="endDate" in g?g.endDate:undefined
+ const left=end?Math.round((Date.parse(end)-Date.parse(dateInput()))/86400000)+1:0
+ return <div className="entry" key={g.id}><div className="pair"><strong>{g.name}</strong><b>{total?Math.floor(100*amount/total)+"%":"—"}</b></div>
+ <progress value={Math.min(total,amount)} max={total||1}/><p>{units(amount)} of {units(total)}{list?" milestones":""} · {amount>=total?"Reached":end&&left<=0?"Period ended":units(total-amount)+" left"}</p>
+ {cash&&left>0&&total>amount&&<p>{units(Math.ceil((total-amount)/left))} per day to finish by {end}</p>}</div>
+ })}
+ {!goals.some(g=>type==="all"||g.type===type)&&<p>No matching targets.</p>}
+ </section>
+}
+export function Insights(props:Space&{create:()=>void}){
  const {data}=props
  const [days,set]=useState(7),[name,select]=useState(""),[filter,view]=useState(""),[limit,more]=useState(8)
+ const [part,time]=useState("")
  const today=dateInput()
  const [end,until]=useState(today)
  const last=new Date((end>today?today:end)+"T12:00:00")
  const start=new Date(last);start.setDate(last.getDate()-days+1);start.setHours(0,0,0,0)
  const prior=new Date(start);prior.setDate(start.getDate()-days)
  last.setHours(23,59,59,999)
- const history=data.events.filter(e=>e.at>=+prior&&e.at<=+last&&(!name||e.name===name))
+ const history=data.events.filter(e=>e.at>=+prior&&e.at<=+last&&(!name||e.name===name)&&(!part||Math.floor(new Date(e.at).getHours()/6)===Number(part)))
  const rows=history.filter(e=>e.at>=+start).sort((a,b)=>b.at-a.at)
  const current=stats(rows),before=stats(history.filter(e=>e.at<+start))
  const {rate,kept,missed,skipped,total}=current
@@ -57,6 +78,7 @@ export function Insights(props:Space){
  <div className="seg">{[7,14,30,90].map(n=><button key={n} aria-pressed={days===n} onClick={()=>set(n)}>{n} days</button>)}</div>
  <div className="twin"><label>Through<input type="date" className="field" value={end} min="2000-01-01" max={today} onChange={e=>{if(e.target.value&&e.target.validity.valid)until(e.target.value)}}/></label>
  <label>Reminder<select className="field" value={name} onChange={e=>select(e.target.value)}><option value="">All reminders</option>{[...new Set(data.events.map(e=>e.name).concat(data.routines.map(r=>r.name)))].map(n=><option key={n}>{n}</option>)}</select></label></div>
+ <div className="pair filterline"><select aria-label="Time of day" value={part} onChange={e=>time(e.target.value)}><option value="">All times</option><option value="0">00:00 – 05:59</option><option value="1">06:00 – 11:59</option><option value="2">12:00 – 17:59</option><option value="3">18:00 – 23:59</option></select><button className="linkish" onClick={()=>{select("");view("");time("");until(today);set(7);more(8)}}>Reset filters</button></div>
  <section className="pane score">
  <div className="pair"><div><small>{short(start)} – {short(last)}</small><h2>Follow-through</h2>
  <p>{diff===null?total?"No earlier results to compare":"Check in to see your first result":(diff>0?"+":"")+diff+" pts vs prior "+days+" days"}</p></div>
@@ -64,12 +86,14 @@ export function Insights(props:Space){
  <div className="numbers">{[["Done",kept],["Missed",missed],["Skipped",skipped]].map(([k,v])=><div key={k}><strong>{v}</strong>{k}</div>)}</div>
  <p>Done ÷ all answered reminders. Snoozes and unanswered alerts stay out.</p>
  </section>
- <section className="pane"><div className="pair"><h2>Daily activity</h2><small>{active} of {days} days</small></div>
+ {!rows.length&&<section className="pane"><h2>{data.events.length?"No activity matches":"Your first check-in"}</h2><p>{data.events.length?"Choose a different period or reset your filters.":data.routines.length?"Answer a reminder from Today to start comparing your results.":"Create a reminder, then record whether you did it. Your daily pattern will appear here."}</p><button className="chip" onClick={props.create}>Create target</button></section>}
+ <TargetProgress {...props}/>
+ {(rows.length>0||data.routines.length>0)&&<section className="pane"><div className="pair"><h2>Daily activity</h2><small>{active} of {days} days</small></div>
  <p>{active?"Most done in a day · "+max+" on "+short(new Date(bars.find(d=>d.v===max)!.id+"T12:00")):"No completions in this period."}</p>
- <div className="spark">{bars.map(b=><i key={b.id} title={b.id+" · "+b.v} style={{height:Math.max(4,100*b.v/max)+"%",opacity:b.v?1:.21}}/>)}</div>
+ {active>0&&<div className="spark">{bars.map(b=><i key={b.id} title={b.id+" · "+b.v} style={{height:Math.max(4,100*b.v/max)+"%",opacity:b.v?1:.21}}/>)}</div>}
  <Depth key={days+end+name} days={bars}/>
- </section>
- <section className="pane"><h2>By reminder</h2>
+ </section>}
+ {!!rows.length&&<><section className="pane"><h2>By reminder</h2>
  <p>{groups[0]?.missed?groups[0].key+" had "+groups[0].missed+" missed. Check whether its time still works for you.":"Compare completed and answered reminders."}</p>
  {!groups.length&&<p>Results appear here after your first check-in.</p>}
  {groups.map(g=><button key={g.key} className="entry" onClick={()=>select(name?"":g.key)}><div className="pair"><strong>{g.key}</strong><b>{g.rate===null?"—":g.rate+"%"}</b></div><progress value={g.kept} max={g.total||1}/><p>{g.kept} of {g.total} done · {g.missed} missed · {g.skipped} skipped</p></button>)}</section>
@@ -77,7 +101,7 @@ export function Insights(props:Space){
  {!visible.length&&<p>No matching activity.</p>}
  {visible.slice(0,limit).map(v=><div className="entry" key={v.id}><div className="pair"><strong>{v.name}</strong><b>{v.kind==="kept"?"Done":v.kind==="pending"?"Needs review":v.kind}</b></div><p>{timestamp(v)}</p>
  {v.kind!=="snoozed"&&<details><summary>Change answer</summary><div className="twin"><button onClick={()=>answer(props,v,"kept")}>Done</button><button onClick={()=>answer(props,v,"missed")}>Missed</button></div></details>}</div>)}
- {visible.length>limit&&<button className="linkish" onClick={()=>more(limit+20)}>Show more</button>}</section>
+ {visible.length>limit&&<button className="linkish" onClick={()=>more(limit+20)}>Show more</button>}</section></>}
  </div>
 }
 
@@ -171,20 +195,22 @@ function Alerts({data,commit,enable}:Space&{enable:()=>void}){
 export function Profile(props:Space&{cloud:ReturnType<typeof useCloud>;updates:ReactNode;enable:()=>void}){
  const {data,commit,cloud}=props
  const [edit,open]=useState(false),[name,rename]=useState(""),[avatar,choose]=useState<number|undefined>()
+ const [login,expand]=useState(false)
  const n=edit?avatar:data.avatar
  const title=data.displayName==="there"?"Your profile":data.displayName
  return <div className="studio">
  <div className="pair"><h1>Profile</h1>{cloud.account&&<button className="chip" disabled={cloud.busy} onClick={cloud.logout}>Sign out</button>}</div>
- <section className="pane">
+ <section className={edit?"pane":"pane identity"}>
  <div className="pair"><div className="portrait">{n===undefined?<UserRound size={30}/>:<Face n={n}/>}</div><div style={{flex:1,minWidth:0}}><h2>{edit?name||"Preview":title}</h2><p>{cloud.account?.email||"On this device"}</p></div>
  {!edit&&<button className="linkish" onClick={()=>{open(true);rename(title==="Your profile"?"":title);choose(data.avatar)}}>Edit profile</button>}</div>
  {edit&&<><label>Name<input className="field" autoComplete="nickname" maxLength={40} value={name} onChange={e=>rename(e.target.value)}/></label>
  <Fan selected={avatar} choose={choose}/><div className="twin"><button onClick={()=>{commit({...data,displayName:name.trim()||"there",avatar});open(false)}}>Save profile</button><button onClick={()=>open(false)}>Cancel</button></div></>}
  </section>
- <section className="pane"><AccountPanel cloud={cloud}/></section>
+ <section className="pane sync">{!cloud.account&&<button aria-label={login?"Close sign-in":"Sign in or create account"} aria-expanded={login} className="pair" style={{width:"100%",textAlign:"left"}} onClick={()=>expand(!login)}><div><strong>{login?"Close sign-in":"Sign in or create account"}</strong><p>Sync across devices · optional</p></div><ChevronRight style={{transform:login?"rotate(90deg)":""}}/></button>}
+ {(cloud.account||login)&&<AccountPanel cloud={cloud}/>}</section>
  <section className="pane"><h2><Monitor/>Appearance</h2>
  <div className="seg">{(["system","light","dark"] as const).map((theme,i)=><button key={theme} aria-pressed={theme===data.theme} onClick={e=>ink(e,()=>commit({...data,theme}))}>{["System","Light","Dark"][i]}</button>)}</div>
- <p>{data.theme==="system"?"Follows your device as it changes.":"Select System to follow your device."}</p>
+
  <label className="pair">24-hour clock<input type="checkbox" checked={!data.hour12} onChange={()=>commit({...data,hour12:!data.hour12})}/></label>
  </section>
  <Alerts {...props}/><FilesPanel {...props} owner={cloud.account?.id||"guest"}/>

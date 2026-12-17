@@ -362,7 +362,7 @@ review={<Review data={data} commit={pace.commit}/>}
         onExtra={(id) => setSheet({ kind: "extra", id })}
       />
     ) : tab === "rhythm" ? (
- <Insights data={data} commit={pace.commit}/> ) : ( <Profile data={data} commit={pace.commit} cloud={cloud} updates={<Updates data={data}/>} enable={enableAlerts}/>
+ <Insights create={()=>setSheet({kind:"choose"})} data={data} commit={pace.commit}/> ) : ( <Profile data={data} commit={pace.commit} cloud={cloud} updates={<Updates data={data}/>} enable={enableAlerts}/>
 
     )
 
@@ -508,8 +508,8 @@ review:ReactNode
     <div className="home">
       <header className="line mast"><Mark/><div className="flex gap-2">
         <button aria-label={dark?"Switch to light":"Switch to dark"} onClick={toggleTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button>
-        <button aria-label="Briefing" onClick={onBriefing}><Bell size={19}/></button>
-        <button aria-label="Profile" onClick={onProfile}>{data.avatar!==undefined?<Face n={data.avatar}/>:data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
+        <button aria-label="Briefing" onClick={onBriefing}><Bell size={19}/>{data.events.some(e=>e.kind==="pending")&&<i className="unread"/>}</button>
+        <button aria-label="Open profile" onClick={onProfile}>{data.avatar!==undefined?<Face n={data.avatar}/>:data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
       </div></header>
       <div className="line dateline"><button aria-label="Calendar" onClick={onAgenda}><CalendarDays size={15}/>{dateLabel||"Today"}</button>
       {streak>0&&<button className="streak" onClick={onRhythm}><Flame size={15}/>{streak}-day streak</button>}</div>

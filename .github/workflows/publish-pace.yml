@@ -87,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c Pace.apk.sha256
-          gh release create "v$VERSION" Pace.apk Pace.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Pace $VERSION" --notes "Pace for Android 7+. Build $CODE. Stable application ID com.marlonbino.pace.app. Beta 4 and 6 users should keep their existing app installed until they have synced or imported a backup and verified their data. Open You → Check for updates for future releases. Android signing certificate SHA-256 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94."
+          gh release create "v$VERSION" Pace.apk Pace.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Pace $VERSION" --notes "Pace for Android 7+. Build $CODE. Stable application ID com.marlonbino.pace.app. Beta 4 and 6 users should keep their existing app installed until they have synced or imported a backup and verified their data. Open Profile → Check for updates for future releases. Android signing certificate SHA-256 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94."
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" -p Pace.apk -D download
           cmp Pace.apk download/Pace.apk
           echo "Published APK download matches verified build"

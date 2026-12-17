@@ -687,3 +687,16 @@ textarea.field {
 .studio .depth{margin-top:5px}
 .studio .slides{overflow:hidden}
 @media(max-width:360px){.twin button{font-size:13px}.twin button svg{display:none}.score{padding:14px}.dial strong{width:62px;height:62px;font-size:18px}}
+
+.pane.identity{background:linear-gradient(118deg,#11213f,#123776);color:white;border:none;padding:20px 16px}
+.identity .portrait{border:2px solid #ffffff90;background:#deebff;color:#1054ba}
+.identity .linkish,.identity p{color:#c7e1ff}
+.identity .field,.identity .fan{color:var(--foreground)}
+.identity .linkish{min-height:42px}
+.identity .pair>.linkish{background:#ffffff18;padding:0 10px;border-radius:12px;color:white;flex-shrink:0}
+.sync>button>div{flex:1}
+.sync>button>svg{color:var(--accent)}
+.sync>button+section{margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+.filterline select{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:9px;font-size:14px}
+.mast button{position:relative}
+.unread{position:absolute;right:6px;top:5px;background:var(--sage);width:9px;height:9px;border:1px solid var(--card);border-radius:50%}
