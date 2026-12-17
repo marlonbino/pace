@@ -13,7 +13,7 @@ export type RoutineAlert = "standard" | "silent"
 
 export type RoutineEvent = {
   id: string
-  kind: "kept" | "snoozed" | "skipped" | "missed"
+  kind: "kept" | "snoozed" | "skipped" | "missed" | "pending"
   name: string
   at: number
 }
@@ -76,7 +76,7 @@ export function makeRoutine(input: Partial<Routine> & { id: string; name: string
 
 function addEvent(events: RoutineEvent[], event: RoutineEvent): RoutineEvent[] {
   if (events.some((item) => item.id === event.id)) return events
-  return [event, ...events].slice(0, 2000)
+  return [event, ...events].slice(0, 10000)
 }
 
 function windowSlots(r: Routine, fromMs:number, toMs:number, timeZone:string) {
@@ -167,7 +167,7 @@ export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: 
     if (next.snoozedUntil > now) return { routine: next, events }
     const gap = rollingAfterGap(next.dueAt, now, next.every, grace)
     if (gap.missed.length && gap.missed[0] >= next.countedFrom) {
-      events = addEvent(events, { id: `${next.id}:${gap.missed[0]}`, kind: "missed", name: next.name, at: gap.missed[0] })
+      events = addEvent(events, { id: `${next.id}:${gap.missed[0]}`, kind: "pending", name: next.name, at: gap.missed[0] })
       next = { ...next, dueAt: next.windowed ? nextSlot(next,now,timeZone) : gap.next, snoozedUntil: 0, snoozedSlot: 0 }
     }
     return { routine: next, events }
@@ -184,7 +184,7 @@ export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: 
     const judged = judgeFixed(slots, done, new Set(), now, grace)
     for (const slot of judged.missed) {
       if (next.snoozedUntil > now && slot.at === next.snoozedSlot) continue
-      events = addEvent(events, { id: slot.id, kind: "missed", name: next.name, at: slot.at })
+      events = addEvent(events, { id: slot.id, kind: "pending", name: next.name, at: slot.at })
     }
     next = { ...next, dueAt: judged.next?.at ?? firstSlot(next, now+1, timeZone), snoozedUntil:0, snoozedSlot:0 }
     return { routine: next, events }
@@ -192,7 +192,7 @@ export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: 
   const grid = gridMisses(next.dueAt, now, next.every, grace, next.countedFrom)
   for (const slot of grid.missed) {
     if (next.snoozedUntil > now && slot === next.snoozedSlot) continue
-    events = addEvent(events, { id: `${next.id}:${slot}`, kind: "missed", name: next.name, at: slot })
+    events = addEvent(events, { id: `${next.id}:${slot}`, kind: "pending", name: next.name, at: slot })
   }
   if (grid.next !== next.dueAt) {
     next = { ...next, dueAt: grid.next, snoozedUntil: next.snoozedUntil > now ? next.snoozedUntil : 0 }

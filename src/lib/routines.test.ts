@@ -14,8 +14,8 @@ function pair() {
 
 const later = start + 2 * 60 * 60_000
 const first = reconcileAll(pair(), [], later, zone)
-const focusMisses = first.events.filter((event) => event.name === "Focus" && event.kind === "missed")
-const waterMisses = first.events.filter((event) => event.name === "Water" && event.kind === "missed")
+const focusMisses = first.events.filter((event) => event.name === "Focus" && event.kind === "pending")
+const waterMisses = first.events.filter((event) => event.name === "Water" && event.kind === "pending")
 assert.equal(focusMisses.length, 4)
 assert.equal(waterMisses.length, 2)
 

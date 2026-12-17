@@ -44,7 +44,11 @@ const setup=await call("register",second)
 const other=await call("verify",{challenge:setup.challenge,code:totp(setup.seed).generate()})
 await call("read",{owner},other,401)
 assert.equal((await call("read",{owner:other.id},other)).revision,0)
+assert.deepEqual(await call("history",{owner},web),[])
+await call("backup",{owner,revision:1},other,401)
 for(let revision=1;revision<=6;revision++){
+ await call("backup",{owner,revision},phone)
+ await call("backup",{owner,revision},phone)
  await call("save",{owner,revision,document:{routines:[],events:[],displayName:"QA"+revision}},phone)
 }
 const history=await call("history",{owner},web)

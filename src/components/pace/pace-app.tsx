@@ -1,4 +1,4 @@
-import {launcher} from "./launcher"
+import {Insights,Profile,Review} from "./workspace"
 import {Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
 import {Moon,Sun} from "lucide-react"
 import { Month } from "./month"
@@ -67,13 +67,13 @@ type Sheet =
   | { kind: "choose" }
   | { kind: "create"; type: TargetType; edit?: boolean; id?: string }
   | { kind: "extra"; id: string }
-  | { kind: "reminder" }
+  | {kind:"reminder";key:string}
 
   | { kind: "agenda" }
   | { kind: "briefing" }
 
 function Mark(){
- return <span className="pacebrand"><img alt="" width="42" height="42" src={launcher}/> pace<span>.</span></span>
+ return <span className="pacebrand"><svg width="34" height="34" viewBox="18 18 60 60" aria-hidden="true"><path fill="#2479ee" d="M37 31L42 26L53 37L64 26L69 31L58 42L69 53L64 58Z"/><path transform="rotate(180 48 48)" fill="#57b5ff" d="M37 31L42 26L53 37L64 26L69 31L58 42L69 53L64 58Z"/></svg>pace<span>.</span></span>
 }
 function ratio(n:number,target:number){return target>0?n<target?Math.min(99.9,Math.round(n*1000/target)/10):Math.round(n*1000/target)/10:0}
 function dueText(at:number){
@@ -140,22 +140,6 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
   return scheduleSummary(minutesOf(start), minutesOf(end), Math.max(1, every), firstAfter)
 }
 
-function downloadPace(data: PaceData) {
-  const file = {
-    schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "1.0.0",
-    exportedAt: new Date().toISOString(),
-    data,
-  }
-  const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = "pace-v3-"+Date.now()+".json"
-  link.click()
-  URL.revokeObjectURL(url)
-}
-
 function projectMeta(data: PaceData) {
   const done = data.tasks.filter((task) => task.done).length
   const plan = distributeTasks(data.tasks.length, data.projectDays)
@@ -212,7 +196,7 @@ export function PaceApp() {
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [undo, setUndo] = useState<PaceData | null>(null)
-  const [systemDark, setSystemDark] = useState(false)
+  const [systemDark, setSystemDark] = useState(()=>typeof window!=="undefined"&&window.matchMedia("(prefers-color-scheme: dark)").matches)
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)")
@@ -238,11 +222,11 @@ export function PaceApp() {
     const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
     if (!hero.id || hero.seconds > 0 || data.promptedKey === dueKey) return
     if (heroRoutine?.paused || (heroRoutine && heroRoutine.pausedUntil > Date.now())) return
-    if (now != null && quietNow(data, now) && heroRoutine?.priority !== "high") return
+    if (now != null && quietNow(data, now) && (data.muteHigh||heroRoutine?.priority !== "high")) return
     markPrompted(dueKey)
     if (heroRoutine?.alert === "silent") {
       if (sheet) setToast(`${hero.name} is due.`)
-      else setSheet({ kind: "reminder" })
+      else setSheet({ kind: "reminder",key:dueKey })
       return
     }
     if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -253,10 +237,11 @@ export function PaceApp() {
       }
     }
     if (sheet) setToast(`${hero.name} is due.`)
-    else setSheet({ kind: "reminder" })
+    else setSheet({ kind: "reminder",key:dueKey })
   }, [data.routines, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
 
-  const rate = consistency(data.doneCount, data.missed)
+ useEffect(()=>{if(sheet?.kind==="reminder"&&sheet.key!==dueKey)setSheet(null)},[dueKey,sheet])
+ useEffect(()=>{const review=()=>{setSheet({kind:"briefing"})};window.addEventListener("pace-open",review);return()=>window.removeEventListener("pace-open",review)},[])
 
   function notify(message: string) {
     setToast(message)
@@ -274,7 +259,7 @@ export function PaceApp() {
     setSheet(null)
   }
 
-  const planKey = JSON.stringify([data.routines,data.extras,data.quietStart,data.quietEnd,data.timeZone,data.onboarded])
+  const planKey = JSON.stringify([data.routines,data.extras,data.quietStart,data.quietEnd,data.soundSeconds,data.muteHigh,data.timeZone,data.onboarded])
   useEffect(()=>{
     if (!import.meta.env.VITE_PACE_ANDROID || !data.onboarded || now===null) return
     const refresh = ()=>window.dispatchEvent(new CustomEvent("pace-plan",{detail:data}))
@@ -348,7 +333,8 @@ export function PaceApp() {
 
   const page =
     tab === "today" ? (
-      <Today
+<Today
+review={<Review data={data} commit={pace.commit}/>}
         data={data} toggleTheme={e=>ink(e,()=>pace.commit({...data,theme:look==="light"?"dark":"light"}))} dark={look==="dark"}
         now={now}
         dateLabel={dateLabel}
@@ -376,15 +362,8 @@ export function PaceApp() {
         onExtra={(id) => setSheet({ kind: "extra", id })}
       />
     ) : tab === "rhythm" ? (
-      <Rhythm data={data} rate={rate} />
-    ) : (
-      <You cloud={cloud}
-        data={data}
-        commit={pace.commit}
-        onReminder={() => setSheet({ kind: "reminder" })}
-        onAlerts={enableAlerts}
-        notify={notify}
-      />
+ <Insights data={data} commit={pace.commit}/> ) : ( <Profile data={data} commit={pace.commit} cloud={cloud} updates={<Updates data={data}/>} enable={enableAlerts}/>
+
     )
 
   return (
@@ -400,8 +379,8 @@ export function PaceApp() {
             <button type="button" className="nav-plus" aria-label="New target" onClick={() => setSheet({ kind: "choose" })}>
               <Plus className="size-5" strokeWidth={1.75} />
             </button>
-            <NavButton tab="rhythm" current={tab} onSelect={setTab} icon={<ChartColumn strokeWidth={1.75} className="size-5" />} label="Rhythm" />
-            <NavButton tab="you" current={tab} onSelect={setTab} icon={<UserRound strokeWidth={1.75} className="size-5" />} label="You" />
+            <NavButton tab="rhythm" current={tab} onSelect={setTab} icon={<ChartColumn strokeWidth={1.75} className="size-5" />} label="Insights" />
+            <NavButton tab="you" current={tab} onSelect={setTab} icon={<UserRound strokeWidth={1.75} className="size-5" />} label="Profile" />
           </nav>
         </div>
 
@@ -478,7 +457,7 @@ function NavButton({
 }
 
 function Today({
-  data,toggleTheme,dark,
+review,  data,toggleTheme,dark,
   now,
   dateLabel,
   onDone,
@@ -493,6 +472,7 @@ function Today({
   onBriefing,onTargets,onProfile,onNew,
 }: {
   data: PaceData
+review:ReactNode
   dark:boolean
   toggleTheme:(e:React.MouseEvent<HTMLButtonElement>)=>void
   now: number | null
@@ -548,6 +528,7 @@ function Today({
         </div></>:<><h2 className="heroTitle">No reminders yet</h2><p className="text-sm">What would you like to remember?</p>
           <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create target</button></div></>}
       </section>
+{review}
       <RhythmStrip data={data} onOpen={onRhythm}/>
 
 {rest.length>0 && <section className="mt-6">
@@ -661,7 +642,7 @@ function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
  const q=query.trim().toLowerCase()
  const rows=[
   ...data.routines.map(r=>({id:r.id,title:r.name,icon:<ClockIcon size={17}/>,meta:r.paused?"Paused":everyLabel(r.every),open:()=>onRoutine(r.id),edit:()=>edit(r.id,"repeat"),remove:()=>commit(removeRoutine(data,r.id))})),
-  ...data.extras.map(e=>({id:e.id,title:e.name,meta:goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
+  ...data.extras.map(e=>({id:e.id,title:e.name,meta:(e.type==="once"?data.events.find(v=>v.id==="x:"+e.id+":"+e.dueAt)?.kind:undefined)??goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
   ...(data.tasks.length?[{id:"legacy-project",title:data.projectName,icon:<Folder size={17}/>,meta:projectMeta(data),open:onProject,edit:onProject,remove:()=>commit({...data,projectName:"",tasks:[]})}]:[]),
   ...(data.savingName?[{id:"legacy-goal",title:data.savingName,icon:<Target size={17}/>,meta:money(data.saving),open:onGoal,edit:onGoal,remove:()=>commit({...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]})}]:[])
  ]
@@ -673,159 +654,6 @@ function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
  <Button className="mt-4 w-full" onClick={onNew}><Plus size={16}/>New target</Button>
  <Board rows={rows.filter(r=>r.title.toLowerCase().includes(q))} searching={!!q} save={ids=>{if(!q)commit({...data,targetOrder:ids})}}/>
  </div>
-}
-
-function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => setMounted(true), [])
-  const rows = weekBars(data.events,Date.now(),data.timeZone)
-  return (
-    <div className="px-6 pt-7 pb-10">
-      <h1 className="text-2xl font-medium tracking-tight"><Decode text="Rhythm"/></h1>
-      <p className="mt-1 text-sm text-muted-foreground">What you actually kept, by day.</p>
-      <p className="display mt-8 text-6xl"><Roll value={rate}/>%</p>
-      <p className="mt-3 text-sm text-muted-foreground">
-        {data.doneCount} kept · {data.missed} missed or skipped
-      </p>
-      <Depth days={rows}/>
-      <h2 className="mt-10 text-base font-medium">Last seven days</h2>
-      <div className="mt-4 h-40">
-        {mounted && (
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rows} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
-              <XAxis dataKey="d" axisLine={false} tickLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 12 }} />
-              <Bar dataKey="v" radius={[4, 4, 0, 0]} maxBarSize={22}>
-                {rows.map((row, i) => (
-                  <Cell key={row.id} fill="var(--foreground)" fillOpacity={i === rows.length - 1 ? 1 : 0.28} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        )}
-      </div>
-      <p className="mt-4 text-sm text-muted-foreground">Each bar is a real day. Nothing here is filled in for show.</p>
-      <h2 className="mt-10 text-base font-medium">Last sixteen weeks</h2>
-      <div className="mt-4 grid grid-cols-7 gap-1" aria-label="Consistency heatmap">
-        {weekBars(data.events,Date.now(),data.timeZone,112).map(({id,v})=>({key:id,kept:v})).map((cell) => (
-          <span
-            key={cell.key}
-            title={`${cell.key}: ${cell.kept} kept`}
-            className="aspect-square rounded-sm bg-foreground"
-            style={{ opacity: cell.kept === 0 ? 0.08 : Math.min(1, 0.25 + cell.kept * 0.2) }}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function You({
-  cloud,
-  data,
-  commit,
-  onReminder,
-  onAlerts,
-  notify,
-}: {
-  cloud: ReturnType<typeof useCloud>
-  data: PaceData
-  commit: (next: PaceData, save?: boolean) => void
-  onReminder: () => void
-  onAlerts: () => void
-  notify: (message: string) => void
-}) {
-  const themes: { id: PaceTheme; label: string }[] = [
-    { id: "light", label: "Light" },
-    { id: "dark", label: "Dark" },
-    { id: "system", label: "Device" },
-    { id: "time", label: "With the day" },
-  ]
-  return (
-    <div className="px-6 pt-7 pb-10">
-      <h1 className="text-2xl font-medium tracking-tight">{data.displayName}</h1>
-      <Fan selected={data.avatar} choose={avatar=>commit({...data,avatar})}/>
-      <AccountPanel cloud={cloud}/>
-      <Updates data={data}/>
-      <label className="mt-8 block">
-        <span className="mb-2 block text-sm font-medium">Name</span>
-        <input
-          className="field"
-          value={data.displayName}
-          maxLength={40}
-          onChange={(e) => commit({ ...data, displayName: e.target.value || "there" }, false)}
-          onBlur={() => commit(data)}
-        />
-      </label>
-      <h2 className="mt-8 text-base font-medium">Appearance</h2>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {themes.map((theme) => (
-          <button key={theme.id} type="button" className={cn("chip", data.theme === theme.id && "chip-on")} onClick={e=>ink(e,()=>commit({ ...data, theme: theme.id }))}>
-            {theme.label}
-          </button>
-        ))}
-      </div>
-
-      <h2 className="mt-8 text-base font-medium">Quiet hours</h2>
-      <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        {data.quietStart === data.quietEnd ? "Off. Reminders can arrive at any hour." : "Only high priority alerts sound during these hours."}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className={cn("chip", data.quietStart === data.quietEnd && "chip-on")} onClick={() => commit({ ...data, quietStart: 0, quietEnd: 0 })}>
-          Off
-        </button>
-        {(["quietStart","quietEnd"] as const).map(k=><label className="min-w-0 flex-1 text-sm" key={k}>{k==="quietStart"?"From":"Until"}<input type="time" className="field" value={String(Math.floor(data[k]/60)).padStart(2,"0")+":"+String(data[k]%60).padStart(2,"0")} onChange={e=>{if(e.target.value)commit({...data,[k]:minutesOf(e.target.value)})}}/></label>)}
-      </div>
-      <h2 className="mt-8 text-base font-medium">This device</h2>
-      <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        Saved on this device. Export a copy anytime, even offline.
-      </p>
-      <Button variant="secondary" className="mt-4 w-full" onClick={() => downloadPace(data)}>
-        Export backup
-      </Button>
-      <label className="mt-2 flex h-12 cursor-pointer items-center justify-center rounded-xl border border-border text-sm font-medium">
-        Import backup
-        <input
-          type="file"
-          accept="application/json"
-          className="sr-only"
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ""
-            if (!file) return
-            void file.text().then((text) => {
-              try {
-                const parsed = JSON.parse(text) as { schema?: number; data?: PaceData }
-                const body = parsed && (parsed.schema === 2 || parsed.schema === 3) && parsed.data ? parsed.data : (parsed as unknown as PaceData)
-                if (!body || typeof body !== "object" || typeof body.activityName !== "string") {
-                  notify("That file is not a Pace backup.")
-                  return
-                }
-                if(!Array.isArray(body.routines)||!Array.isArray(body.events)||!Array.isArray(body.extras)){notify("Incomplete backup. No changes made.");return}
-                if(!window.confirm("Import "+body.routines.length+" routines, "+body.extras.length+" other targets and "+body.events.length+" events? This replaces this workspace"+(cloud.account?" and syncs it to your account":"")+"."))return
-                try{localStorage.setItem("pace.beforeImport."+(cloud.account?.id??"guest"),JSON.stringify(data))}catch{notify("Free up space before importing.");return}
-                commit(armPace({ ...parsePace(body), onboarded: true, live: true }))
-                notify("Backup restored on this device.")
-              } catch {
-                notify("That file could not be read.")
-              }
-            })
-          }}
-        />
-      </label>
-      <h2 className="mt-8 text-base font-medium">Alerts</h2>
-      <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        {import.meta.env.VITE_PACE_ANDROID ? "Enable sound for up to 128 upcoming alerts. Reopen regularly to refresh. Android may delay or silence alerts under battery limits or Do Not Disturb." : "Browser alerts depend on Pace staying active. Background delivery can be delayed."}
-      </p>
-      <Button className="mt-4 w-full" onClick={onAlerts}>
-        Turn on alerts
-      </Button>
-
-      {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
-
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "1.0.0"} · Backup format 3</p>
-
-    </div>
-  )
 }
 
 function PaceSheet({
@@ -959,6 +787,7 @@ function SheetBody(props: {
     const behind = data.tasks.filter((task) => !task.done).length
     return (
       <SheetFrame titleId={props.titleId} title={`Briefing for ${data.displayName}`} description="Counted from this pace. Nothing here is guessed.">
+<Review data={data} commit={props.commit}/>
         <p className="text-sm text-muted-foreground">{data.routines.length} routines. {data.doneCount} kept today. {data.missed} missed today.</p>
         <Stack items={waiting.filter(t=>!data.routines.some(r=>r.id===t.id&&(r.paused||r.pausedUntil>Date.now())))}/>
 {data.tasks.length>0 && <p className="mt-3 text-sm text-muted-foreground">{behind} milestones are still open on {data.projectName}.</p>}
@@ -1520,9 +1349,10 @@ function ExtraSheet({
   function patch(next: Extra) {
     commit({ ...data, extras: data.extras.map((item) => (item.id === extra.id ? next : item)) })
   }
+  const outcome=extra.type==="once"?data.events.find(v=>v.id==="x:"+extra.id+":"+extra.dueAt):undefined
   return (
     <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.info}>
-      {extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
+      {outcome?<><p>{outcome.kind==="pending"?"Needs review":outcome.kind}</p><Review data={data} commit={commit} only={outcome.id}/></>:extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
 
         <div>
           {extra.list.map((task, i) => (
@@ -1569,7 +1399,7 @@ function ExtraSheet({
         </Button>
       )}
       <Button className="mt-4 w-full" variant="secondary" onClick={onEdit}><Pencil size={16}/> {extra.type==="once"?"Edit reminder":"Edit target"}</Button>
-      {extra.type==="once"&&!extra.done&&<Button className="mt-2 w-full" variant="secondary" onClick={()=>{commit(snoozePromise(data,extra.id));onClose()}}>Snooze</Button>}
+      {extra.type==="once"&&!outcome&&!extra.done&&<Button className="mt-2 w-full" variant="secondary" onClick={()=>{commit(snoozePromise(data,extra.id));onClose()}}>Snooze</Button>}
       <Button
         variant="secondary"
         className="mt-2 w-full"
@@ -1646,7 +1476,7 @@ function Updates({data}:{data:PaceData}){
  const [busy,setBusy]=useState(false)
  const [available,setAvailable]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
- const current=import.meta.env.VITE_PACE_VERSION||"1.0.0"
+ const current=import.meta.env.VITE_PACE_VERSION||"1.1.0"
  async function check(){
   setAvailable("")
   if(!navigator.onLine){setMessage("Offline. Connect to check for updates.");return}
@@ -1675,11 +1505,6 @@ function Updates({data}:{data:PaceData}){
  <Button variant="secondary" className="mt-3 w-full" disabled={busy} onClick={check}>{busy?"Checking…":"Check for updates"}</Button>
  <p role="status" className="my-2 text-sm">{message}</p>
  {available&&<a className="block rounded-xl bg-foreground py-3 text-center text-background" href={"https://github.com/marlonbino/pace/releases/download/"+available+"/Pace.apk"} target="_blank" rel="noopener noreferrer">{mobile?"Download update":"Download Android app"}</a>}
- <details className="mt-4 text-sm"><summary className="py-2 font-medium">Moving from Beta 4?</summary>
- <p>Keep Beta 4 installed. Sync it first, then sign in here with the same email. For an offline transfer, import your exported backup under This device. Compare these counts, balances and dates before removing the old app.</p>
- <p className="mt-3">{data.routines.length} routines · {data.extras.length} other targets · {data.events.length} events</p>
- {data.extras.filter(e=>e.goalKind==="money").map(e=><p key={e.id}>{e.name} · {money(e.amount??0)}</p>)}
- {data.savingName&&<p>{data.savingName} · {money(data.saving)}</p>}
- <p className="mt-3">After checking your records, enable alerts here and turn off Beta 4 alerts to avoid duplicates.</p></details>
+
  </section>
 }

@@ -1,3 +1,4 @@
+import {Capacitor,registerPlugin} from "@capacitor/core"
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import '@fontsource/outfit/400.css'
@@ -11,14 +12,23 @@ import {planned} from '@/lib/planned'
 import {inQuietHours,zoneParts} from '@/lib/schedule'
 
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&latest)window.dispatchEvent(new CustomEvent("pace-plan",{detail:latest}))})
-const sound='pace_chime.wav', channelId='pace_sound_v5'
-const channel=()=>alarms.createChannel({id:channelId,name:'Pace reminders',importance:5,sound,vibration:true})
-window.addEventListener('pace-test',async()=>{
+if(Capacitor.isNativePlatform()){
+ window.paceDevice=registerPlugin("PaceDevice")
+ alarms.addListener('localNotificationActionPerformed',()=>window.dispatchEvent(new Event("pace-open")))
+}
+async function channel(seconds=15){
+ const sound=seconds===15?'pace_chime.wav':'pace_chime_'+seconds+'.wav', channelId='pace_length_'+seconds
+ await alarms.createChannel({id:channelId,name:'Pace reminders · '+seconds+' seconds',importance:5,sound,vibration:true})
+ return {sound,channelId}
+}
+window.addEventListener('pace-test',async e=>{
+ const {seconds,delay}=e.detail
+ const report=detail=>window.dispatchEvent(new CustomEvent("pace-tested",{detail}))
  try{
- if((await alarms.requestPermissions()).display!=='granted')return alert('Allow notifications in Android settings.')
- await channel()
- await alarms.schedule({notifications:[{id:99001,title:'Pace sound test',body:'Your reminders use this sound.',sound,channelId,schedule:{at:new Date(Date.now()+10000),allowWhileIdle:true}}]})
- }catch{alert('Check your Android notification settings.')}
+ const {sound,channelId}=await channel(seconds)
+ await alarms.schedule({notifications:[{id:99001,title:'Pace sound test',body:'Your reminders use this sound.',sound,channelId,schedule:{at:new Date(Date.now()+delay*1000),allowWhileIdle:true}}]})
+ report("Test scheduled in "+delay+" s · "+seconds+" s sound")
+ }catch{report('Check Android notification settings.')}
 })
 let queue=Promise.resolve(),previous=''
 async function sync(data){
@@ -26,11 +36,11 @@ async function sync(data){
  const now=Date.now(),end=now+40*86400000
  const items=planned(data,now+1000,end,zone).filter(({at,priority,silent})=>{
    const z=zoneParts(at,zone)
-   return !silent && (priority==='high'||!inQuietHours(z.hour*60+z.minute,data.quietStart,data.quietEnd))
+   return !silent && (priority==='high'&&!data.muteHigh||!inQuietHours(z.hour*60+z.minute,data.quietStart,data.quietEnd))
  }).slice(0,128)
- const key=JSON.stringify(items)
+ const key=JSON.stringify([data.soundSeconds,items])
  if(key===previous)return
- await channel()
+ const {sound,channelId}=await channel(data.soundSeconds)
  const notifications=(await alarms.getPending()).notifications.filter(n=>n.id<=128)
  if(notifications.length)await alarms.cancel({notifications})
  if(items.length)await alarms.schedule({notifications:items.map(({at,name},i)=>({
@@ -47,6 +57,8 @@ window.addEventListener('pace-permission',async()=>{
  try{
  const ok=(await alarms.requestPermissions()).display==='granted'
  if(ok&&latest){await queue;previous='';await sync(latest)}
+ await window.paceDevice?.asked()
+ window.dispatchEvent(new Event("pace-status"))
  alert(ok?'Notifications enabled. Reopen Pace regularly to refresh up to 128 reminders over the next 40 days. Android may delay alerts.':'Notifications disabled. Check Android settings.')
  }catch{alert('Could not schedule notifications. Check Android permissions.')}
 })

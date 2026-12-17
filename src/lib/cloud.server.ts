@@ -116,15 +116,20 @@ export async function cloud(req:Request){
   return reply({id,email:session.email,...(native?{token}:{})})
  }
  const token=native?req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1]:decodeURIComponent(req.headers.get("cookie")?.match(/(?:^|; )__Host-pace=([^;]+)/)?.[1]||"")
- if(!token)return reply({error:"Sign in to resume backup."},401)
+ if(!token)return reply({error:"Sign in to resume sync."},401)
  const [user]=await sql<{id:string,email:string}>`select u.id,u.email from neon_auth.session s join neon_auth."user" u on u.id=s."userId" join pace_verified_sessions v on v.owner_id=u.id::text where s.token=${token} and v.fingerprint=${hash(token)} and v.expires_at>now() and s."expiresAt">now() and u.banned is not true`
- if(!user)return reply({error:"Sign in again with your authenticator to resume backup."},401)
+ if(!user)return reply({error:"Sign in again with your authenticator to resume sync."},401)
  if(action==="logout"){
   await sql`delete from neon_auth.session where token=${token} and "userId"=${user.id}`
   headers.set("Set-Cookie",cookie+"=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0")
   return reply({ok:true})
  }
  if(body.owner!==user.id)return reply({error:"Account changed. Please sign in again."},401)
+ if(action==="backup"){
+  if(!Number.isSafeInteger(body.revision))return reply({error:"Sync first."},400)
+  const [saved]=await sql`update pace_backups set history=case when history @> jsonb_build_array(jsonb_build_object('revision',revision)) then history else jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',now(),'document',document)) || (history - 3) end where owner_id=${user.id} and revision=${body.revision} returning revision`
+  return saved?reply(saved):reply({error:"Sync your latest changes first."},409)
+ }
  if(action==="history"){
   const rows=await sql`select item->>'revision' as revision,item->>'saved_at' as saved_at from pace_backups cross join lateral jsonb_array_elements(history) as item where owner_id=${user.id} order by (item->>'revision')::bigint desc limit 4`
   return reply(rows)
@@ -142,7 +147,7 @@ export async function cloud(req:Request){
  if(Buffer.byteLength(data)>3000000)return reply({error:"Backup too large. Export a local copy."},413)
  const rows=body.revision===0?
   await sql`insert into pace_backups(owner_id,document) values(${user.id},${data}::jsonb) on conflict do nothing returning revision,saved_at`:
-  await sql`update pace_backups set history=jsonb_build_array(jsonb_build_object('revision',revision,'saved_at',saved_at,'document',document)) || (history - 3),document=${data}::jsonb,revision=revision+1,saved_at=now() where owner_id=${user.id} and revision=${body.revision} returning revision,saved_at`
- return rows.length?reply(rows[0]):reply({error:"Backup changed. Review both copies."},409)
+  await sql`update pace_backups set document=${data}::jsonb,revision=revision+1,saved_at=now() where owner_id=${user.id} and revision=${body.revision} returning revision,saved_at`
+ return rows.length?reply(rows[0]):reply({error:"Online data changed. Review both copies."},409)
  }catch{return reply({error:"Cloud unavailable. Your local data stays on this device."},503)}
 }

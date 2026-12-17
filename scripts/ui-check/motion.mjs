@@ -10,12 +10,12 @@ try{
  const wait=ms=>page.waitForTimeout(ms)
  for(let i=0;i<20;i++){
   await page.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
-  if(await page.locator(".pacebrand img").count())break
+  if(await page.locator(".pacebrand svg").count())break
   await wait(4000)
  }
  await page.locator(".mast button[aria-label^=Switch]").waitFor()
- await page.locator('.pacebrand img').waitFor()
- assert.equal(await page.locator('.pacebrand img').evaluate(img=>img.naturalWidth),192)
+ await page.locator('.pacebrand svg').waitFor()
+ assert.equal(await page.locator('.pacebrand svg').locator("path").count(),2)
  const theme=()=>page.locator(".device").getAttribute("data-theme")
  const initial=await theme()
  await page.locator(".mast button[aria-label^=Switch]").click()
@@ -41,10 +41,12 @@ try{
  await page.locator(".drawtick").first().waitFor()
  await click("Undo")
  console.log("Theme, live countdown, stacked reminders and completion passed")
- await click("You")
+ await click("Profile")
+ await click("Edit profile")
  await page.locator(".fan").hover()
  await click("Avatar 3")
- await click("Rhythm")
+ await click("Save profile")
+ await click("Insights")
  await click("Previous day")
  assert.equal(await btn("Next day").isEnabled(),true)
  await click("Targets")
@@ -82,7 +84,7 @@ try{
  console.log("Swipe, cancel, confirm and collapse passed")
  await page.emulateMedia({reducedMotion:"reduce"})
  await page.setViewportSize({width:320,height:715})
- for(const tab of ["Today","Targets","Rhythm","You"]){
+ for(const tab of ["Today","Targets","Insights","Profile"]){
   await click(tab)
   await wait(300)
   assert.ok(await page.locator(".scroller").evaluate(el=>el.scrollWidth<=el.clientWidth+1),tab+" overflow")

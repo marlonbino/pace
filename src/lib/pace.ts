@@ -44,11 +44,12 @@ export type Extra = {
   goalKind?: "money" | "count" | "yesno"
 }
 
-export type PaceEventKind = "kept" | "snoozed" | "skipped" | "missed"
+export type PaceEventKind = "kept" | "snoozed" | "skipped" | "missed" | "pending"
 
 export type PaceEvent = {
   id: string
   kind: PaceEventKind
+  reviewed?:boolean
   name: string
   at: number
 }
@@ -100,6 +101,9 @@ export type PaceData = {
   hour12: boolean
   onboarded: boolean
   graceMin: number
+  soundSeconds?:number
+  testDelay?:number
+  muteHigh?:boolean
   quietStart: number
   quietEnd: number
   savingsLog: MoneyEntry[]
@@ -146,7 +150,7 @@ export const initialData: PaceData = {
   promptedKey: "",
   events: [],
   scheduleMode: "fixed",
-  theme: "time",
+  theme: "system",
   timeZone: "local",
   displayName: "there",
   projectDay: 3,
@@ -341,7 +345,7 @@ export function promiseList(d: PaceData, now = Date.now()): PacePromise[] {
     dueAt: routine.dueAt,
   }))
   for (const extra of d.extras) {
-    if (extra.type !== "once" || extra.done) continue
+    if (extra.type !== "once" || extra.done || (extra.dueAt&&now>extra.dueAt&&d.events.some(v=>v.id==="x:"+extra.id+":"+extra.dueAt))) continue
     items.push({
       id: extra.id,
       name: extra.name,
@@ -361,7 +365,7 @@ function eventId(now: number) {
 function remember(d: PaceData, kind: PaceEventKind, name: string, at: number, id: string): PaceData {
   if (d.events.some((event) => event.id === id)) return d
   const event: PaceEvent = { id, kind, name: name.slice(0, 80), at }
-  return { ...d, events: [event, ...d.events].slice(0, 2000), promptedKey: "" }
+  return { ...d, events: [event, ...d.events].slice(0, 10000), promptedKey: "" }
 }
 
 function record(d: PaceData, kind: PaceEventKind, name: string, now: number): PaceData {
@@ -625,6 +629,10 @@ export function tick(d: PaceData, nowMs = Date.now()): PaceData {
     const moved=!!d.scheduleZone
     d={...d,scheduleZone:zone,routines:d.routines.map(r=>r.windowed && moved ? {...r,countedFrom:nowMs,dueAt:firstSlot(r,nowMs,zone),snoozedSlot:0,snoozedUntil:0}:r)}
   }
+  for(const e of d.extras){
+    if(e.type==="once"&&!e.done&&e.dueAt&&nowMs>Math.max(e.dueAt,e.pausedUntil||0)+300000)
+      d=remember(d,"pending",e.name,e.dueAt,"x:"+e.id+":"+e.dueAt)
+  }
   const extras=d.extras.map(e=>rollGoal(e,nowMs))
   const rolled = rollSavings({...d,extras}, nowMs)
   const result = reconcileAll(rolled.routines, rolled.events, nowMs, zoneName(rolled.timeZone))
@@ -661,7 +669,7 @@ function isEvent(v: unknown): v is PaceEvent {
   const e = v as PaceEvent
   return (
     typeof e.id === "string" &&
-    (e.kind === "kept" || e.kind === "snoozed" || e.kind === "skipped" || e.kind === "missed") &&
+    (e.kind === "kept" || e.kind === "snoozed" || e.kind === "skipped" || e.kind === "missed" || e.kind==="pending") &&
     typeof e.name === "string" &&
     typeof e.at === "number"
   )
@@ -710,11 +718,14 @@ export function parsePace(o: Partial<PaceData>): PaceData {
       ? o.extras.filter(isExtra).filter((extra) => extra.type !== "repeat" || (Array.isArray(o.routines) && o.routines.length > 0)).slice(0, 40)
       : initialData.extras,
     promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
-    events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 10000) : [],
+    events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0,10000).map(e=>e.kind==="missed"&&!e.reviewed?{...e,kind:"pending" as const}:e) : [],
     scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
     avatar:typeof o.avatar==="number"&&Number.isInteger(o.avatar)&&o.avatar>=0&&o.avatar<5?o.avatar:undefined,
     targetOrder:Array.isArray(o.targetOrder)?o.targetOrder.filter(id=>typeof id==="string").slice(0,100):undefined,
-    theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" || o.theme === "time" ? o.theme : "time",
+    theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" ? o.theme : "system",
+    soundSeconds:Math.max(1,Math.min(30,Math.round(num(o.soundSeconds,15)))),
+    testDelay:Math.max(1,Math.min(120,Math.round(num(o.testDelay,5)))),
+    muteHigh:o.muteHigh===true,
     scheduleZone: o.scheduleZone ?? (zone==="local"?undefined:zone),
     timeZone:"local",
     displayName: str(o.displayName, initialData.displayName).slice(0, 40),
