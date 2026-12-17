@@ -1,4 +1,5 @@
-import {Insights,Profile,Review} from "./workspace"
+import {pacePlan} from "@/lib/schedule"
+import {Insights,Profile,Review,answer} from "./workspace"
 import {Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
 import {Moon,Sun} from "lucide-react"
 import { Month } from "./month"
@@ -87,6 +88,32 @@ function goalTime(e:Extra){
  if((e.amount??0)>=(e.target??Infinity))return "Goal reached"
  const left=Math.round((Date.parse(e.endDate)-Date.parse(today))/86400000)
  return left<0?"Not met":left===0?"Ends today":left+" day"+(left===1?"":"s")+" left"
+}
+function planFor(e:Extra){
+ if(!e.startDate||!e.endDate||(!e.list&&e.goalKind!=="money"))return null
+ const cash=e.goalKind==="money"
+ const total=e.list?.length??e.target??0
+ const done=e.list?.filter(t=>t.done).length??e.amount??0
+ const plan=pacePlan(total,done,e.planStart||e.startDate,e.endDate,dateInput(),e.planBase||0,cash)
+ if(!plan)return null
+ const units=(n:number)=>cash?money(n):n+" milestone"+(n===1?"":"s")
+ const title=!plan.remaining?"Complete":plan.left>plan.span?"Starts "+e.startDate:plan.left<=0?"Past due · "+units(plan.remaining)+" left":!plan.due?"On track today":(cash?"Save ":"Finish ")+units(plan.due)+" today"
+ return {...plan,title,done,units}
+}
+function PlanDetail({e,save}:{e:Extra;save:(e:Extra)=>void}){
+ const p=planFor(e)
+ if(!p||!p.remaining)return null
+ const next=e.list?.find(t=>!t.done)
+ const changed=p.recovery.length>1&&p.recovery[0]!==p.due
+ return <section className="pathway"><strong>{p.title}</strong>
+ <p>{p.left>0&&p.left<=p.span?p.left+" days including today · ":""}Due {e.endDate}</p>
+ {p.due>0&&next&&<p>Next · {next.name}</p>}
+ {changed&&<details><summary>Spread the rest evenly</summary>
+ <p>{p.behind?p.units(p.behind)+" behind at the start of today. ":""}Keep your deadline and completed work. Start the new plan today.</p>
+ <div className="previewDays">{p.recovery.map((n,i)=>{const d=new Date();d.setDate(d.getDate()+i);return <div key={i} className="pair"><span>{i?d.toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Today"}</span><strong>{p.units(n)}</strong></div>})}</div>
+ <button className="chip" onClick={()=>save({...e,planStart:dateInput(),planBase:p.done})}>Apply new plan</button></details>}
+ {e.planStart&&<button className="linkish py-2" onClick={()=>save({...e,planStart:undefined,planBase:0})}>Return to original plan</button>}
+ </section>
 }
 function goalMeta(e:Extra){
  if(e.type==="once")return e.done?"Completed":dueText(e.dueAt!)
@@ -286,10 +313,10 @@ export function PaceApp() {
     const current = promiseList(data)[0]
     if(!current)return
     const routine = data.routines.find((item) => item.id === current.id)
-    if (routine?.paused) {
+    if (routine&&(routine.paused||routine.pausedUntil>Date.now())) {
       const now=Date.now()
-      const dueAt=routine.windowed?firstSlot(routine,now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+routine.pausedRemainingMs
-      pace.commit({...data,routines:data.routines.map(r=>r.id===current.id?{...r,paused:false,countedFrom:now,dueAt}:r)})
+      const dueAt=routine.windowed?firstSlot({...routine,pausedUntil:0},now,Intl.DateTimeFormat().resolvedOptions().timeZone):now+routine.pausedRemainingMs
+      pace.commit({...data,routines:data.routines.map(r=>r.id===current.id?{...r,paused:false,pausedUntil:0,pauseFrom:0,countedFrom:now,dueAt}:r)})
       notify("Resumed.")
       return
     }
@@ -495,15 +522,16 @@ review:ReactNode
   const hero = list[0] ?? { id: "", name: "Nothing waiting", every: 30, seconds: 0, dueAt: 0 }
   const rest = list.slice(1)
   const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
-  const due=heroRoutine?.paused?"Paused":hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
+  const due=heroRoutine?.paused||heroRoutine&&heroRoutine.pausedUntil>Date.now()?"Paused":hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
 
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
   const goalPct=ratio(data.saving,data.savingTarget)
-  const resume = !!heroRoutine?.paused
+  const resume = !!heroRoutine?.paused||!!(heroRoutine&&heroRoutine.pausedUntil>Date.now())
   const days=weekBars(data.events,Date.now(),data.timeZone,365).reverse()
   const streak=days.slice(days[0]?.v?0:1).findIndex(d=>!d.v)
-  const targets=data.extras.filter(e=>e.type!=="once")
+  const targets=data.extras.filter(e=>e.type!=="once"&&!e.done)
+  const actions=targets.map(e=>({e,p:planFor(e)})).filter(({p})=>p&&p.due>0&&p.left>0).sort((a,b)=>a.p!.left-b.p!.left)
   return (
     <div className="home">
       <header className="line mast"><Mark/><div className="flex gap-2">
@@ -529,6 +557,8 @@ review:ReactNode
           <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create target</button></div></>}
       </section>
 {review}
+      {!!actions.length&&<section className="pane workNow"><h2>Left for today</h2>
+      {actions.map(({e,p})=><button className="entry" key={e.id} onClick={()=>onExtra(e.id)}><div className="pair"><strong>{e.name}</strong><ChevronRight size={18}/></div><p>{p!.title}</p></button>)}</section>}
       <RhythmStrip data={data} onOpen={onRhythm}/>
 
 {rest.length>0 && <section className="mt-6">
@@ -569,7 +599,7 @@ review:ReactNode
               key={extra.id}
               title={extra.name}
               meta={goalMeta(extra)}
-              value={extra.list?listPct(extra.list):extra.goalKind==="money"?ratio(extra.amount??0,extra.target??0):extra.done?100:0}
+              value={extra.list?listPct(extra.list):extra.goalKind==="money"||extra.goalKind==="count"?ratio(extra.amount??0,extra.target??0):extra.done?100:0}
 
               onClick={() => onExtra(extra.id)}
             />
@@ -639,20 +669,50 @@ function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
  onNew:()=>void;onRoutine:(id:string)=>void;onProject:()=>void;onGoal:()=>void;onExtra:(id:string)=>void;onActive:()=>void
 }){
  const [query,setQuery]=useState("")
+ const [state,filter]=useState("all"),[category,pick]=useState("all")
+ const [limit,more]=useState(10)
+ const outcome=(e:Extra)=>e.type==="once"?data.events.find(v=>v.id==="x:"+e.id+":"+e.dueAt):undefined
+ const pending=data.events.filter(e=>e.kind==="pending")
+ const log=data.events.filter(e=>e.kind==="kept"||e.kind==="missed"||e.kind==="skipped").sort((a,b)=>b.at-a.at)
+ const group=(id:string)=>id==="legacy-project"?"project":id==="legacy-goal"?"goal":data.extras.find(e=>e.id===id)?.type||"repeat"
+ const status=(id:string)=>{
+  if(id==="legacy-project")return data.tasks.every(t=>t.done)?"done":"todo"
+  if(id==="legacy-goal")return data.saving>=data.savingTarget?"done":"todo"
+  const r=data.routines.find(t=>t.id===id)
+  if(r)return r.paused||r.pausedUntil>Date.now()?"paused":"todo"
+  const e=data.extras.find(t=>t.id===id)!
+  const v=outcome(e)
+  if(v)return v.kind==="kept"?"done":v.kind
+  if(e.goalKind==="yesno"&&e.done&&!e.amount)return "missed"
+  return e.done?"done":"todo"
+ }
  const q=query.trim().toLowerCase()
  const rows=[
-  ...data.routines.map(r=>({id:r.id,title:r.name,icon:<ClockIcon size={17}/>,meta:r.paused?"Paused":everyLabel(r.every),open:()=>onRoutine(r.id),edit:()=>edit(r.id,"repeat"),remove:()=>commit(removeRoutine(data,r.id))})),
-  ...data.extras.map(e=>({id:e.id,title:e.name,meta:(e.type==="once"?data.events.find(v=>v.id==="x:"+e.id+":"+e.dueAt)?.kind:undefined)??goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
+  ...data.routines.map(r=>({id:r.id,title:r.name,icon:<ClockIcon size={17}/>,meta:r.paused?"Paused":r.pausedUntil>Date.now()?"Paused until "+dueText(r.pausedUntil):dueText(r.snoozedUntil||r.dueAt)+" · "+everyLabel(r.every),open:()=>onRoutine(r.id),edit:()=>edit(r.id,"repeat"),remove:()=>commit(removeRoutine(data,r.id))})),
+  ...data.extras.map(e=>({id:e.id,title:e.name,meta:outcome(e)?(outcome(e)?.kind==="kept"?"Done":outcome(e)?.kind==="pending"?"Needs review":outcome(e)!.kind)+" · "+dueText(e.dueAt!):e.goalKind==="count"?(e.amount||0)+" of "+e.target:e.goalKind==="yesno"?(e.done?e.amount?"Attained":"Missed":"Open"):goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
   ...(data.tasks.length?[{id:"legacy-project",title:data.projectName,icon:<Folder size={17}/>,meta:projectMeta(data),open:onProject,edit:onProject,remove:()=>commit({...data,projectName:"",tasks:[]})}]:[]),
   ...(data.savingName?[{id:"legacy-goal",title:data.savingName,icon:<Target size={17}/>,meta:money(data.saving),open:onGoal,edit:onGoal,remove:()=>commit({...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]})}]:[])
  ]
  const rank=(id:string)=>data.targetOrder?.indexOf(id)??-1
  rows.sort((a,b)=>rank(a.id)-rank(b.id))
- return <div className="px-5 pt-7 pb-10">
- <h1 className="text-2xl font-medium tracking-tight"><Decode text="Targets"/></h1>
- <input className="field mt-4" value={query} placeholder="Search" aria-label="Search targets" onChange={e=>setQuery(e.target.value)}/>
- <Button className="mt-4 w-full" onClick={onNew}><Plus size={16}/>New target</Button>
- <Board rows={rows.filter(r=>r.title.toLowerCase().includes(q))} searching={!!q} save={ids=>{if(!q)commit({...data,targetOrder:ids})}}/>
+ const visible=rows.filter(r=>r.title.toLowerCase().includes(q)&&(category==="all"||group(r.id)===category))
+ const match=(v:typeof log[number])=>v.name.toLowerCase().includes(q)&&(category==="all"||(v.id.startsWith("x:")?"once":"repeat")===category)
+ const history=log.filter(v=>match(v)&&!visible.some(r=>v.id==="x:"+r.id+":"+data.extras.find(e=>e.id===r.id)?.dueAt)&&(state==="done"?v.kind==="kept":v.kind==="missed"))
+ const board=visible.filter(r=>state==="all"||status(r.id)===state)
+ const filtered=!!q||state!=="all"||category!=="all"
+ const options=[["all","All"],["todo","To do"],["done","Done"],["pending","Review"],["missed","Missed"],["paused","Paused"]]
+ return <div className="studio targetPage">
+ <div className="pair"><h1><Decode text="Targets"/></h1><Button onClick={onNew}><Plus size={16}/>New target</Button></div>
+ <div className="twin"><input className="field" value={query} placeholder="Search" aria-label="Search targets" onChange={e=>setQuery(e.target.value)}/>
+ <select className="field" aria-label="Target type" value={category} onChange={e=>pick(e.target.value)}><option value="all">All types</option><option value="repeat">Routines</option><option value="once">One time</option><option value="project">Projects</option><option value="goal">Goals</option></select></div>
+ <div className="targetTabs">{options.map(([key,title])=><button key={key} aria-label={title} aria-pressed={key===state} onClick={()=>{filter(key);more(10)}}>{title} <span>{key==="all"?visible.length:key==="pending"?pending.filter(match).length:visible.filter(r=>status(r.id)===key).length+(key==="done"||key==="missed"?log.filter(v=>match(v)&&v.kind===(key==="done"?"kept":"missed")&&!visible.some(r=>v.id==="x:"+r.id+":"+data.extras.find(e=>e.id===r.id)?.dueAt)).length:0)}</span></button>)}</div>
+ {state==="pending"&&<Review data={data} commit={commit} matches={match}/>}
+ {state!=="pending"&&!!board.length&&<Board rows={board} searching={filtered} save={ids=>{if(!filtered)commit({...data,targetOrder:ids})}}/>}
+ {(state==="done"||state==="missed")&&!!history.length&&<section className="pane"><h2>Check-ins</h2>
+ {history.slice(0,limit).map(v=><div className="entry" key={v.id}><div className="pair"><strong>{v.name}</strong><b>{v.kind==="kept"?"Done":v.kind}</b></div><p>{new Date(v.at).toLocaleString()}</p>
+ <button className="linkish py-2" onClick={()=>answer({data,commit},v,v.kind==="kept"?"missed":"kept")}>{v.kind==="kept"?"Mark missed":"Mark done"}</button></div>)}
+ {history.length>limit&&<button className="chip" onClick={()=>more(limit+10)}>Show more</button>}</section>}
+ {!(state==="pending"?pending.some(match):board.length||((state==="done"||state==="missed")&&history.length))&&<section className="pane"><h2>{!rows.length&&!filtered?"Create your first target":state==="pending"?"All caught up":"Nothing here"}</h2><p>{filtered?"Try another filter or show all targets.":"Set a reminder, track savings or break a project into milestones."}</p>{filtered&&<button className="chip" onClick={()=>{filter("all");pick("all");setQuery("")}}>Show all targets</button>}</section>}
  </div>
 }
 
@@ -1064,7 +1124,7 @@ function CreateForm({
   const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
   const [amount,setAmount]=useState(String(existing?.target??""))
   const [period,setPeriod]=useState(existing?.info.split(" · ").at(-1)??"Monthly")
-  const [start,setStart]=useState(existing?.startDate??"")
+  const [start,setStart]=useState(existing?.startDate??(type==="project"?dateInput():""))
   const [end,setEnd]=useState(existing?.endDate??"")
   const [goalKind,setGoalKind]=useState<"money"|"count"|"yesno">(existing?.goalKind??"money")
   const [days,setDays]=useState(existing?.info.match(/(\d+) days/)?.[1]??"5")
@@ -1126,7 +1186,7 @@ function CreateForm({
         name: label,
         type,
         info: yesno ? `Yes or no · ${period}` : `${goalKind === "count" ? n : money(n)} · ${period}`,
-        done:goalKind==="money"?(existing?.amount??0)>=n:existing?.done??false,
+        done:goalKind!=="yesno"?(existing?.amount??0)>=n:existing?.done??false,
         goalKind,
         target: yesno ? 1 : n,
         startDate:start,endDate:end,anchorDay:Number(end.slice(-2)),closed:existing?.closed,
@@ -1145,17 +1205,24 @@ function CreateForm({
     }
     const dayCount = Number(days)
     const list = milestones.split("\n").map((line) => line.trim()).filter(Boolean)
-    if (!list.length || !Number.isFinite(dayCount) || dayCount < 1) {
-      notify("Add milestones and a duration.")
+    if (!list.length || !start||!Number.isSafeInteger(dayCount) || dayCount < 1||dayCount>3660) {
+      notify("Add milestones, a start date and 1–3,660 whole days.")
       return
     }
+    const finish=new Date(start+"T12:00:00")
+    finish.setDate(finish.getDate()+dayCount-1)
+    const old=[...(existing?.list||[])]
     const extra: Extra = {
+      startDate:start,endDate:dateInput(finish),
       id: `p-${Date.now().toString(36)}`,
       name: label,
       type,
       info: `${list.length} milestones · ${Math.round(dayCount)} days`,
       done: false,
-      list:list.map((item,i)=>({...existing?.list?.[i],name:item,done:existing?.list?.[i]?.done??false})),
+      list:list.map(item=>{
+        const index=old.findIndex(t=>t.name===item)
+        return index<0?{name:item,done:false}:old.splice(index,1)[0]
+      }),
     }
     extra.done=extra.list!.every(t=>t.done)
     saveExtra(extra)
@@ -1307,7 +1374,8 @@ function CreateForm({
         {type === "project" && (
           <>
             <label className="mt-4 block">
-              <span className="mb-2 block text-sm font-medium">Duration in days</span>
+              <span className="mb-2 block text-sm font-medium">Project start</span><input className="field" type="date" required value={start} onChange={e=>setStart(e.target.value)}/></label>
+            <label className="mt-4 block"><span className="mb-2 block text-sm font-medium">Duration in days</span>
               <input className="field" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
             </label>
             <label className="mt-4 block">
@@ -1349,15 +1417,18 @@ function ExtraSheet({
   function patch(next: Extra) {
     commit({ ...data, extras: data.extras.map((item) => (item.id === extra.id ? next : item)) })
   }
+  const [taskFilter,filterTasks]=useState("All")
   const outcome=extra.type==="once"?data.events.find(v=>v.id==="x:"+extra.id+":"+extra.dueAt):undefined
   return (
     <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.info}>
-      {outcome?<><p>{outcome.kind==="pending"?"Needs review":outcome.kind}</p><Review data={data} commit={commit} only={outcome.id}/></>:extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
+      <PlanDetail e={extra} save={patch}/>
+      {outcome?<><p>{outcome.kind==="pending"?"Needs review":outcome.kind}</p>{outcome.kind==="pending"?<Review data={data} commit={commit} only={outcome.id}/>:<Button onClick={()=>answer({data,commit},outcome,outcome.kind==="kept"?"missed":"kept")}>{outcome.kind==="kept"?"Mark missed":"Mark done"}</Button>}</>:extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
 
         <div>
-          {extra.list.map((task, i) => (
+          <div className="seg mb-3">{["All","To do","Done"].map(k=><button key={k} aria-pressed={taskFilter===k} onClick={()=>filterTasks(k)}>{k} ({extra.list!.filter(t=>k==="All"||t.done===(k==="Done")).length})</button>)}</div>
+          {extra.list.map((task, i) => (taskFilter==="All"||task.done===(taskFilter==="Done"))&&(
             <button
-              key={`${task.name}-${i}`}
+              key={`${task.name}-${i}`} aria-pressed={task.done}
               type="button"
               className="flex w-full items-center gap-3 border-t border-border py-3.5 text-left first:border-t-0"
               onClick={() => {
@@ -1372,10 +1443,13 @@ function ExtraSheet({
             </button>
           ))}
         </div>
-      ) : extra.goalKind === "yesno" ? (
+      ) : extra.goalKind==="count"?<div>
+ <p>{extra.amount||0} of {extra.target}</p><Meter value={ratio(extra.amount||0,extra.target||1)}/>
+ <div className="twin mt-4">{[-1,1].map(step=><button key={step} disabled={step<0&&!extra.amount} onClick={()=>{const amount=Math.max(0,(extra.amount||0)+step);patch({...extra,amount,done:amount>=(extra.target||1)})}}>{step<0?"Remove one":"Add one"}</button>)}</div></div>
+ : extra.goalKind === "yesno" ? (
         <div className="flex flex-col gap-2">
           <Button className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 1 }); onClose(); notify("Attained.") }}>Attained</Button>
-          <Button variant="secondary" className="w-full" onClick={() => { onClose(); notify("Still open.") }}>Not yet</Button>
+          <Button variant="secondary" className="w-full" onClick={() => { patch({...extra,done:false,amount:0}); onClose(); notify("Still open.") }}>Not yet</Button>
           <Button variant="destructive" className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 0 }); onClose(); notify("Missed.") }}>Missed</Button>
         </div>
       ) : (

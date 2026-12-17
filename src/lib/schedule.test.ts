@@ -4,6 +4,7 @@ import {
   consistencyExact,
   consistencyRate,
   daysInMonth,
+  pacePlan,
   distributeSpread,
   distributeTasks,
   duringPause,
@@ -168,3 +169,12 @@ console.log("schedule ok")
 function zonePartsFriday() {
   return null
 }
+
+const week=(day:string,n:number)=>pacePlan(12,n,"2026-12-01","2026-12-05","2026-12-0"+day)!
+assert.equal(week("1",0).due,3)
+assert.equal(week("4",5).due,5)
+assert.deepEqual(week("4",5).recovery,[4,3])
+assert.equal(pacePlan(12,6,"2026-12-04","2026-12-05","2026-12-04",5)!.due,3)
+assert.equal(week("6",5).recovery.length,0)
+assert.equal(pacePlan(30000,5000,"2026-11-01","2026-11-30","2026-11-10",0,true)!.due,5000)
+assert.equal(pacePlan(30000,30000,"2026-11-01","2026-11-30","2026-11-10",0,true)!.due,0)

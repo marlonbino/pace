@@ -8,13 +8,13 @@ type Space={data:PaceData;commit:(d:PaceData)=>void}
 function timestamp(v:PaceEvent){
  return new Date(v.at).toLocaleString(undefined,{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})
 }
-function answer({data,commit}:Space,v:PaceEvent,kind:"kept"|"missed"){
+export function answer({data,commit}:Space,v:PaceEvent,kind:"kept"|"missed"){
  commit(withClock({...data,events:data.events.map(x=>x.id===v.id?{...x,kind,reviewed:true}:x),
  extras:data.extras.map(e=>e.type==="once"&&v.id==="x:"+e.id+":"+e.dueAt?{...e,done:kind==="kept"}:e)}))
 }
-export function Review(props:Space&{only?:string}){
+export function Review(props:Space&{only?:string;matches?:(v:PaceEvent)=>boolean}){
  const [limit,set]=useState(3)
- const items=props.data.events.filter(v=>v.kind==="pending"&&(!props.only||props.only===v.id)).sort((a,b)=>b.at-a.at)
+ const items=props.data.events.filter(v=>v.kind==="pending"&&(!props.matches||props.matches(v))&&(!props.only||props.only===v.id)).sort((a,b)=>b.at-a.at)
  if(!items.length)return null
  return <section className="pane review">
  <div className="pair"><h2>Needs review</h2><b>{items.length}</b></div>
@@ -44,7 +44,7 @@ function TargetProgress({data}:Space){
  const units=(n:number)=>cash?money(n):String(n)
  const end="endDate" in g?g.endDate:undefined
  const left=end?Math.round((Date.parse(end)-Date.parse(dateInput()))/86400000)+1:0
- return <div className="entry" key={g.id}><div className="pair"><strong>{g.name}</strong><b>{total?Math.floor(100*amount/total)+"%":"—"}</b></div>
+ return <div className="entry" key={g.id}><div className="pair"><strong>{g.name}</strong><b>{total?Math.min(amount<total?99.9:Infinity,Math.round(1000*amount/total)/10)+"%":"—"}</b></div>
  <progress value={Math.min(total,amount)} max={total||1}/><p>{units(amount)} of {units(total)}{list?" milestones":""} · {amount>=total?"Reached":end&&left<=0?"Period ended":units(total-amount)+" left"}</p>
  {cash&&left>0&&total>amount&&<p>{units(Math.ceil((total-amount)/left))} per day to finish by {end}</p>}</div>
  })}
@@ -54,6 +54,7 @@ function TargetProgress({data}:Space){
 export function Insights(props:Space&{create:()=>void}){
  const {data}=props
  const [days,set]=useState(7),[name,select]=useState(""),[filter,view]=useState(""),[limit,more]=useState(8)
+ 
  const [part,time]=useState("")
  const today=dateInput()
  const [end,until]=useState(today)
@@ -83,7 +84,7 @@ export function Insights(props:Space&{create:()=>void}){
  <div className="pair"><div><small>{short(start)} – {short(last)}</small><h2>Follow-through</h2>
  <p>{diff===null?total?"No earlier results to compare":"Check in to see your first result":(diff>0?"+":"")+diff+" pts vs prior "+days+" days"}</p></div>
  <div className="dial" style={{background:"conic-gradient(#66b2ff "+(rate||0)+"%,#ffffff24 0)"}}><strong>{rate===null?"—":<><Roll value={rate}/>%</>}</strong></div></div>
- <div className="numbers">{[["Done",kept],["Missed",missed],["Skipped",skipped]].map(([k,v])=><div key={k}><strong>{v}</strong>{k}</div>)}</div>
+ <div className="numbers">{[["Done",kept],["Missed",missed],["Skipped",skipped]].map(([k,v],i)=><button key={k} disabled={!rows.length} aria-label={"Show "+k} onClick={()=>{view(["kept","missed","skipped"][i]);more(8);requestAnimationFrame(()=>document.getElementById("results")?.scrollIntoView({block:"start"}))}}><strong>{v}</strong>{k} ›</button>)}</div>
  <p>Done ÷ all answered reminders. Snoozes and unanswered alerts stay out.</p>
  </section>
  {!rows.length&&<section className="pane"><h2>{data.events.length?"No activity matches":"Your first check-in"}</h2><p>{data.events.length?"Choose a different period or reset your filters.":data.routines.length?"Answer a reminder from Today to start comparing your results.":"Create a reminder, then record whether you did it. Your daily pattern will appear here."}</p><button className="chip" onClick={props.create}>Create target</button></section>}
@@ -97,7 +98,7 @@ export function Insights(props:Space&{create:()=>void}){
  <p>{groups[0]?.missed?groups[0].key+" had "+groups[0].missed+" missed. Check whether its time still works for you.":"Compare completed and answered reminders."}</p>
  {!groups.length&&<p>Results appear here after your first check-in.</p>}
  {groups.map(g=><button key={g.key} className="entry" onClick={()=>select(name?"":g.key)}><div className="pair"><strong>{g.key}</strong><b>{g.rate===null?"—":g.rate+"%"}</b></div><progress value={g.kept} max={g.total||1}/><p>{g.kept} of {g.total} done · {g.missed} missed · {g.skipped} skipped</p></button>)}</section>
- <section className="pane"><div className="pair"><h2>Activity log</h2><select aria-label="Result" value={filter} onChange={e=>view(e.target.value)}><option value="">All results</option>{["kept","missed","skipped","pending","snoozed"].map(k=><option key={k} value={k}>{k==="kept"?"Done":k==="pending"?"Needs review":k}</option>)}</select></div>
+ <section className="pane" id="results"><div className="pair"><h2>Activity log</h2><select aria-label="Result" value={filter} onChange={e=>view(e.target.value)}><option value="">All results</option>{["kept","missed","skipped","pending","snoozed"].map(k=><option key={k} value={k}>{k==="kept"?"Done":k==="pending"?"Needs review":k}</option>)}</select></div>
  {!visible.length&&<p>No matching activity.</p>}
  {visible.slice(0,limit).map(v=><div className="entry" key={v.id}><div className="pair"><strong>{v.name}</strong><b>{v.kind==="kept"?"Done":v.kind==="pending"?"Needs review":v.kind}</b></div><p>{timestamp(v)}</p>
  {v.kind!=="snoozed"&&<details><summary>Change answer</summary><div className="twin"><button onClick={()=>answer(props,v,"kept")}>Done</button><button onClick={()=>answer(props,v,"missed")}>Missed</button></div></details>}</div>)}

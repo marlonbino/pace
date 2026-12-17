@@ -10,7 +10,7 @@ try{
  const wait=ms=>page.waitForTimeout(ms)
  for(let i=0;i<20;i++){
   await page.goto("https://pace-sigma-ten.vercel.app/",{waitUntil:"domcontentloaded"})
-  if(await page.getByLabel("Open profile",{exact:true}).count())break
+  if((await page.content()).includes("Open profile")&&await page.locator(".mast").count())break
   await wait(4000)
  }
  await page.locator(".mast button[aria-label^=Switch]").waitFor()

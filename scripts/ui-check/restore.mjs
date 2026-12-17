@@ -36,6 +36,7 @@ try{
  await one.getByText(/Last sync|Synced/).waitFor()
  await one.getByRole('button',{name:'Save backup'}).click()
  await one.getByText(/Backup saved/).waitFor()
+ const version=(await one.getByText(/Backup saved/).textContent()).match(/v[0-9]+/)[0]
  await one.waitForFunction(async()=>!!(await caches.match('/')))
  await one.context().setOffline(true)
  await one.reload({waitUntil:"domcontentloaded"})
@@ -49,7 +50,7 @@ try{
 
  await one.getByText(/Synced/).waitFor()
  await one.getByText("Previous backups").click()
- await one.getByText(/Restore v1 /).waitFor()
+ await one.getByText("Restore "+version+" ").waitFor()
  const two=await session(false)
  await two.getByRole('heading',{name:'Offline transfer test',exact:true}).waitFor()
  console.log('Restored an offline edit in an independent browser session')

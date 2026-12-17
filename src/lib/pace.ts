@@ -39,6 +39,8 @@ export type Extra = {
   periodKey?:string
   startDate?:string
   endDate?:string
+  planStart?:string
+  planBase?:number
   anchorDay?:number
   closed?:{end:string;amount:number;target:number}[]
   goalKind?: "money" | "count" | "yesno"
@@ -917,5 +919,5 @@ export function rollGoal(e:Extra,nowMs:number){
    if(next<=end)return e
    end=next
  }
- return {...e,closed:closed.slice(-36),amount,done:false,startDate:start,endDate:end,anchorDay:anchor}
+ return {...e,planStart:undefined,planBase:0,closed:closed.slice(-36),amount,done:false,startDate:start,endDate:end,anchorDay:anchor}
 }

@@ -57,7 +57,7 @@ assert.equal((await call("version",{owner,revision:5},web)).document.displayName
 await call("version",{owner,revision:1},web,404)
 await call("history",{owner},other,401)
 await call("version",{owner,revision:5},other,401)
-console.log("Manual history retention, recovery and isolation passed")
+console.log("Explicit snapshot retention, recovery and isolation passed")
 const lost=await call("login",second)
 const rotate=await call("verify",{challenge:lost.challenge,code:setup.recovery})
 assert.ok(rotate.seed&&!rotate.token)

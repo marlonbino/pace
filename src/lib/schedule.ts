@@ -264,3 +264,19 @@ export function consistencyRate(kept: number, missed: number, skipped: number) {
   if (resolved <= 0) return 0
   return Math.round((kept / resolved) * 100)
 }
+
+/** Local dates are calendar labels. UTC arithmetic avoids DST-short days. */
+export function pacePlan(total:number,done:number,start:string,end:string,today:string,baseline=0,cash=false){
+ const days=(a:string,b:string)=>Math.round((Date.parse(b)-Date.parse(a))/86400000)+1
+ const span=days(start,end),left=days(today,end)
+ if(!Number.isSafeInteger(span)||span<1||span>3660||!Number.isFinite(left)||!Number.isSafeInteger(total)||total<1||!Number.isSafeInteger(done))return null
+ const base=Math.min(done,Math.max(0,baseline))
+ const spread=(n:number,count:number)=>!cash&&n<count?distributeSpread(n,count):distributeTasks(n,count)
+ const original=spread(total-base,span)
+ const index=Math.min(span,Math.max(0,span-left+1))
+ const expected=base+expectedByDay(original,index)
+ const due=Math.max(0,expected-done)
+ const remaining=Math.max(0,total-done)
+ const recovery=left>0&&left<=span?spread(remaining,left):[]
+ return {due,left,span,remaining,recovery,expected,original,index,behind:Math.max(0,base+expectedByDay(original,Math.max(0,index-1))-done)}
+}

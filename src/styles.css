@@ -700,3 +700,23 @@ textarea.field {
 .filterline select{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:9px;font-size:14px}
 .mast button{position:relative}
 .unread{position:absolute;right:6px;top:5px;background:var(--sage);width:9px;height:9px;border:1px solid var(--card);border-radius:50%}
+
+.targetTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.targetTabs button{display:flex;justify-content:space-between;align-items:center;min-height:44px;border:1px solid var(--border);background:var(--card);border-radius:13px;padding:0 10px;font-size:14px;font-weight:500}
+.targetTabs span{font-variant-numeric:tabular-nums;color:var(--accent)}
+.targetTabs button[aria-pressed=true]{background:var(--foreground);color:var(--background);border-color:transparent}
+.targetTabs button[aria-pressed=true] span{color:inherit}
+.targetPage .board{margin-top:0}
+.targetPage .rowOpen small{white-space:normal;line-height:1.35}
+.targetPage .rowOpen strong{font-weight:600}
+.targetPage .grip:disabled{opacity:.28}
+.targetPage .tray{height:100%}
+.workNow{margin-top:16px}
+.workNow .entry p{color:var(--accent);font-weight:500}
+.pathway{background:var(--lav);color:var(--foreground);padding:16px;margin:10px 0 18px;border-radius:16px}
+.pathway summary{color:var(--accent);cursor:pointer;font-weight:500;padding:12px 0 6px}
+.pathway p,.previewDays{font-size:14px;margin-top:5px}
+.previewDays{max-height:160px;overflow:auto;margin:12px 0}
+.previewDays .pair{padding:5px 0;border-top:1px solid var(--border)}
+.numbers button{text-align:left}
+@media(max-width:355px){.targetTabs button{font-size:13px;padding:0 6px}}
