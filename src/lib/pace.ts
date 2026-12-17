@@ -11,15 +11,32 @@ export type Extra = {
   list?: Task[]
 }
 
+export type PaceEventKind = "kept" | "snoozed" | "skipped"
+
+export type PaceEvent = {
+  id: string
+  kind: PaceEventKind
+  name: string
+  at: number
+}
+
+export type PromiseId = "routine" | "water" | "book"
+
 export type PaceData = {
   preview: number
   live: boolean
-  seconds: number
-  water: number
-  book: number
+  /** Epoch ms. 0 until the clock is armed on the client, so server and browser first paint match. */
+  routineDueAt: number
+  waterDueAt: number
+  bookDueAt: number
+  pausedRemainingMs: number
   interval: number
   activityName: string
   paused: boolean
+  /** Derived from the due time. Not the source of truth. */
+  seconds: number
+  water: number
+  book: number
   doneCount: number
   missed: number
   saving: number
@@ -29,7 +46,8 @@ export type PaceData = {
   projectDays: number
   tasks: Task[]
   extras: Extra[]
-  prompted: boolean
+  promptedKey: string
+  events: PaceEvent[]
 }
 
 const SAMPLE = [
@@ -51,15 +69,19 @@ export const sampleMilestones = SAMPLE.join("\n")
 
 export const initialData: PaceData = {
   preview: 390,
-  live: false,
-  seconds: 12 * 60 + 46,
-  water: 42 * 60 + 20,
-  book: 87 * 60 + 50,
+  live: true,
+  routineDueAt: 0,
+  waterDueAt: 0,
+  bookDueAt: 0,
+  pausedRemainingMs: 0,
   interval: 30,
   activityName: "Routine check",
   paused: false,
-  doneCount: 13,
-  missed: 3,
+  seconds: 12 * 60 + 46,
+  water: 42 * 60 + 20,
+  book: 87 * 60 + 50,
+  doneCount: 0,
+  missed: 0,
   saving: 22000,
   savingTarget: 30000,
   savingName: "Monthly savings",
@@ -67,7 +89,8 @@ export const initialData: PaceData = {
   projectDays: 5,
   tasks: SAMPLE.map((name, i) => ({ name, done: i < 5 })),
   extras: [],
-  prompted: false,
+  promptedKey: "",
+  events: [],
 }
 
 export const PRESETS = [
@@ -78,15 +101,182 @@ export const PRESETS = [
   { id: "night", label: "Night", minutes: 1290 },
 ] as const
 
-const WEEK = ["M", "T", "W", "T", "F", "S", "S"]
-const WEEK_SAMPLE = [62, 75, 68, 89, 73, 92]
+export function weekBars(events: PaceEvent[], now = Date.now()) {
+  const start = nairobiDayStart(now)
+  return Array.from({ length: 7 }, (_, index) => {
+    const at = start - (6 - index) * 86400000 + 3_600_000
+    const key = nairobiDayKey(at)
+    const letter = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Africa/Nairobi",
+      weekday: "narrow",
+    }).format(new Date(at))
+    const kept = events.filter((event) => event.kind === "kept" && nairobiDayKey(event.at) === key).length
+    return { id: key, d: letter, v: kept }
+  })
+}
 
-export function weekBars(today: number) {
-  return [...WEEK_SAMPLE, today].map((v, i) => ({
-    id: `${WEEK[i]}-${i}`,
-    d: WEEK[i],
-    v,
-  }))
+export function nairobiDayKey(ms: number) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ms))
+}
+
+function nairobiDayStart(now: number) {
+  const key = nairobiDayKey(now)
+  const [year, month, day] = key.split("-").map(Number)
+  return Date.UTC(year, month - 1, day) - 3 * 3_600_000
+}
+
+export function remainingSec(dueAt: number, now = Date.now()) {
+  return Math.max(0, Math.ceil((dueAt - now) / 1000))
+}
+
+export function withClock(d: PaceData, now = Date.now()): PaceData {
+  const armed = d.routineDueAt > 0
+  const seconds = !armed
+    ? d.seconds
+    : d.paused
+      ? Math.max(0, Math.ceil(d.pausedRemainingMs / 1000))
+      : remainingSec(d.routineDueAt, now)
+  const water = d.waterDueAt > 0 ? remainingSec(d.waterDueAt, now) : d.water
+  const book = d.bookDueAt > 0 ? remainingSec(d.bookDueAt, now) : d.book
+  const day = nairobiDayKey(now)
+  let doneCount = 0
+  let missed = 0
+  for (const event of d.events) {
+    if (nairobiDayKey(event.at) !== day) continue
+    if (event.kind === "kept") doneCount += 1
+    else if (event.kind === "skipped") missed += 1
+  }
+  return {
+    ...d,
+    seconds,
+    water,
+    book,
+    doneCount,
+    missed,
+    preview: d.live ? nairobiMinutes(new Date(now)) : d.preview,
+  }
+}
+
+export function armPace(d: PaceData, now = Date.now()): PaceData {
+  if (d.routineDueAt > 0 && d.waterDueAt > 0 && d.bookDueAt > 0) return withClock(d, now)
+  return withClock(
+    {
+      ...d,
+      routineDueAt: d.routineDueAt > 0 ? d.routineDueAt : now + Math.max(0, d.seconds) * 1000,
+      waterDueAt: d.waterDueAt > 0 ? d.waterDueAt : now + Math.max(0, d.water) * 1000,
+      bookDueAt: d.bookDueAt > 0 ? d.bookDueAt : now + Math.max(0, d.book) * 1000,
+    },
+    now,
+  )
+}
+
+export type PacePromise = {
+  id: PromiseId
+  name: string
+  every: number
+  seconds: number
+  dueAt: number
+}
+
+export function promiseList(d: PaceData, now = Date.now()): PacePromise[] {
+  const clock = d.routineDueAt > 0 ? withClock(d, now) : d
+  const items: PacePromise[] = [
+    {
+      id: "routine",
+      name: clock.activityName,
+      every: clock.interval,
+      seconds: clock.seconds,
+      dueAt: clock.routineDueAt,
+    },
+    {
+      id: "water",
+      name: "Drink water",
+      every: 60,
+      seconds: clock.water,
+      dueAt: clock.waterDueAt,
+    },
+    {
+      id: "book",
+      name: "Read a book",
+      every: 120,
+      seconds: clock.book,
+      dueAt: clock.bookDueAt,
+    },
+  ]
+  return items.sort((a, b) => a.seconds - b.seconds || a.name.localeCompare(b.name))
+}
+
+function eventId(now: number) {
+  return `e-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function record(d: PaceData, kind: PaceEventKind, name: string, now: number): PaceData {
+  const event: PaceEvent = { id: eventId(now), kind, name: name.slice(0, 80), at: now }
+  return { ...d, events: [event, ...d.events].slice(0, 400), promptedKey: "" }
+}
+
+export function keepPromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
+  if (id === "routine" && d.paused) {
+    return withClock(
+      { ...d, paused: false, routineDueAt: now + Math.max(0, d.pausedRemainingMs), pausedRemainingMs: 0 },
+      now,
+    )
+  }
+  const item = promiseList(d, now).find((entry) => entry.id === id)!
+  const due = now + item.every * 60_000
+  const next = record(d, "kept", item.name, now)
+  if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
+  if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
+  return withClock({ ...next, bookDueAt: due }, now)
+}
+
+export function snoozePromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
+  const item = promiseList(d, now).find((entry) => entry.id === id)!
+  const due = now + 5 * 60_000
+  const next = record(d, "snoozed", item.name, now)
+  if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
+  if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
+  return withClock({ ...next, bookDueAt: due }, now)
+}
+
+export function skipPromise(d: PaceData, id: PromiseId, now = Date.now()): PaceData {
+  const item = promiseList(d, now).find((entry) => entry.id === id)!
+  const due = now + item.every * 60_000
+  const next = record(d, "skipped", item.name, now)
+  if (id === "routine") return withClock({ ...next, paused: false, pausedRemainingMs: 0, routineDueAt: due }, now)
+  if (id === "water") return withClock({ ...next, waterDueAt: due }, now)
+  return withClock({ ...next, bookDueAt: due }, now)
+}
+
+export function pauseRoutine(d: PaceData, now = Date.now()): PaceData {
+  if (d.paused) {
+    return withClock(
+      { ...d, paused: false, routineDueAt: now + Math.max(0, d.pausedRemainingMs), pausedRemainingMs: 0 },
+      now,
+    )
+  }
+  const remain = d.routineDueAt > 0 ? Math.max(0, d.routineDueAt - now) : d.seconds * 1000
+  return withClock({ ...d, paused: true, pausedRemainingMs: remain }, now)
+}
+
+export function rescheduleRoutine(d: PaceData, name: string, interval: number, now = Date.now()): PaceData {
+  return withClock(
+    {
+      ...d,
+      activityName: name.slice(0, 80),
+      interval,
+      paused: false,
+      pausedRemainingMs: 0,
+      routineDueAt: now + interval * 60_000,
+      promptedKey: "",
+    },
+    now,
+  )
 }
 
 export function pad(n: number) {
@@ -193,14 +383,8 @@ export function projectStatus(done: number, total: number) {
   return "On track"
 }
 
-export function tick(d: PaceData, nowMinutes: number): PaceData {
-  return {
-    ...d,
-    seconds: !d.paused && d.seconds > 0 ? d.seconds - 1 : d.seconds,
-    water: Math.max(0, d.water - 1),
-    book: Math.max(0, d.book - 1),
-    preview: d.live ? nowMinutes : d.preview,
-  }
+export function tick(d: PaceData, nowMs = Date.now()): PaceData {
+  return withClock(d, nowMs)
 }
 
 const KEY = "pace.v1"
@@ -230,6 +414,17 @@ function str(v: unknown, fallback: string) {
   return typeof v === "string" && v.trim() ? v : fallback
 }
 
+function isEvent(v: unknown): v is PaceEvent {
+  if (!v || typeof v !== "object") return false
+  const e = v as PaceEvent
+  return (
+    typeof e.id === "string" &&
+    (e.kind === "kept" || e.kind === "snoozed" || e.kind === "skipped") &&
+    typeof e.name === "string" &&
+    typeof e.at === "number"
+  )
+}
+
 export function loadPace(): PaceData | null {
   if (typeof localStorage === "undefined") return null
   try {
@@ -240,23 +435,26 @@ export function loadPace(): PaceData | null {
     return {
       ...initialData,
       preview: Math.min(1439, num(o.preview, initialData.preview)),
-      live: !!o.live,
+      live: o.live !== false,
+      routineDueAt: num(o.routineDueAt, 0),
+      waterDueAt: num(o.waterDueAt, 0),
+      bookDueAt: num(o.bookDueAt, 0),
+      pausedRemainingMs: num(o.pausedRemainingMs, 0),
       seconds,
       water: num(o.water, initialData.water),
       book: num(o.book, initialData.book),
       interval: Math.max(1, Math.round(num(o.interval, initialData.interval))),
-      activityName: str(o.activityName, initialData.activityName),
+      activityName: str(o.activityName, initialData.activityName).slice(0, 80),
       paused: !!o.paused,
-      doneCount: num(o.doneCount, initialData.doneCount),
-      missed: num(o.missed, initialData.missed),
       saving: num(o.saving, initialData.saving),
       savingTarget: Math.max(1, num(o.savingTarget, initialData.savingTarget)),
-      savingName: str(o.savingName, initialData.savingName),
-      projectName: str(o.projectName, initialData.projectName),
+      savingName: str(o.savingName, initialData.savingName).slice(0, 80),
+      projectName: str(o.projectName, initialData.projectName).slice(0, 80),
       projectDays: Math.max(1, Math.round(num(o.projectDays, initialData.projectDays))),
-      tasks: Array.isArray(o.tasks) ? o.tasks.filter(isTask) : initialData.tasks,
-      extras: Array.isArray(o.extras) ? o.extras.filter(isExtra) : initialData.extras,
-      prompted: seconds === 0 ? true : !!o.prompted,
+      tasks: Array.isArray(o.tasks) ? o.tasks.filter(isTask).slice(0, 40) : initialData.tasks,
+      extras: Array.isArray(o.extras) ? o.extras.filter(isExtra).slice(0, 30) : initialData.extras,
+      promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
+      events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 400) : [],
     }
   } catch {
     return null
@@ -269,4 +467,52 @@ export function savePace(data: PaceData) {
   } catch {
     /* private mode */
   }
+}
+
+export type PaceSnapshot = {
+  activityName: string
+  interval: number
+  routineDueAt: number
+  waterDueAt: number
+  bookDueAt: number
+  paused: boolean
+  pausedRemainingMs: number
+  saving: number
+  savingTarget: number
+  savingName: string
+  projectName: string
+  projectDays: number
+  tasks: Task[]
+  extras: Extra[]
+  promptedKey: string
+  events: PaceEvent[]
+}
+
+export function toSnapshot(d: PaceData): PaceSnapshot {
+  return {
+    activityName: d.activityName,
+    interval: d.interval,
+    routineDueAt: d.routineDueAt,
+    waterDueAt: d.waterDueAt,
+    bookDueAt: d.bookDueAt,
+    paused: d.paused,
+    pausedRemainingMs: d.pausedRemainingMs,
+    saving: d.saving,
+    savingTarget: d.savingTarget,
+    savingName: d.savingName,
+    projectName: d.projectName,
+    projectDays: d.projectDays,
+    tasks: d.tasks,
+    extras: d.extras,
+    promptedKey: d.promptedKey,
+    events: d.events,
+  }
+}
+
+export function applySnapshot(base: PaceData, snap: PaceSnapshot): PaceData {
+  return withClock({
+    ...base,
+    ...snap,
+    live: true,
+  })
 }

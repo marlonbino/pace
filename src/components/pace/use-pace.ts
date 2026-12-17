@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { loadPaceState, syncPaceState } from "@/lib/pace.functions"
 import {
+  applySnapshot,
+  armPace,
   initialData,
   loadPace,
   nairobiDate,
   nairobiMinutes,
   savePace,
   tick,
+  toSnapshot,
   type PaceData,
 } from "@/lib/pace"
 
@@ -17,12 +21,27 @@ export function usePace() {
   const dataRef = useRef(data)
   const playRef = useRef(0)
   const tweenRef = useRef(0)
+  const rev = useRef(0)
   dataRef.current = data
 
   const commit = useCallback((next: PaceData, save = true) => {
     dataRef.current = next
     setData(next)
-    if (save) savePace(next)
+    if (!save || next.routineDueAt <= 0) return
+    savePace(next)
+    rev.current += 1
+    const mine = rev.current
+    void syncPaceState({ data: toSnapshot(next) })
+      .then((remote) => {
+        if (!remote || mine !== rev.current) return
+        const merged = applySnapshot({ ...dataRef.current, live: true }, remote)
+        dataRef.current = merged
+        setData(merged)
+        savePace(merged)
+      })
+      .catch(() => {
+        /* this browser still has the promise; the database catches up next time */
+      })
   }, [])
 
   const stopMotion = useCallback(() => {
@@ -32,26 +51,43 @@ export function usePace() {
   }, [])
 
   useEffect(() => {
-    const stored = loadPace()
-    const base = stored ?? dataRef.current
-    const next = { ...base, live: true, preview: nairobiMinutes() }
-    dataRef.current = next
-    setData(next)
+    let cancel = false
+    const local = armPace(loadPace() ?? initialData)
+    dataRef.current = local
+    setData(local)
     setNow(nairobiMinutes())
     setDateLabel(nairobiDate())
+    void loadPaceState()
+      .then((remote) => {
+        if (cancel || rev.current > 0) return
+        if (!remote) {
+          void syncPaceState({ data: toSnapshot(local) }).catch(() => undefined)
+          return
+        }
+        const next = applySnapshot(local, remote)
+        dataRef.current = next
+        setData(next)
+        savePace(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancel = true
+    }
   }, [])
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      const nowMinutes = nairobiMinutes()
-      setNow(nowMinutes)
+      const nowMs = Date.now()
+      setNow(nairobiMinutes(new Date(nowMs)))
       setData((d) => {
-        const next = tick(d, nowMinutes)
+        const next = tick(d, nowMs)
         dataRef.current = next
         return next
       })
     }, 1000)
-    const save = () => savePace(dataRef.current)
+    const save = () => {
+      if (dataRef.current.routineDueAt > 0) savePace(dataRef.current)
+    }
     window.addEventListener("pagehide", save)
     return () => {
       window.clearInterval(id)
@@ -125,8 +161,8 @@ export function usePace() {
     [stopMotion],
   )
 
-  const markPrompted = useCallback(() => {
-    setData((d) => (d.prompted ? d : { ...d, prompted: true }))
+  const markPrompted = useCallback((key: string) => {
+    setData((d) => (d.promptedKey === key ? d : { ...d, promptedKey: key }))
   }, [])
 
   return {

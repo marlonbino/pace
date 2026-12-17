@@ -27,10 +27,16 @@ import {
   countdownLabel,
   everyLabel,
   greetingFor,
+  keepPromise,
   money,
   parts,
+  pauseRoutine,
+  promiseList,
+  rescheduleRoutine,
   sampleMilestones,
   sceneName,
+  skipPromise,
+  snoozePromise,
   weekBars,
   type Extra,
   type PaceData,
@@ -96,12 +102,23 @@ export function PaceApp() {
     return () => window.clearTimeout(id)
   }, [toast])
 
+  const hero = promiseList(data)[0]
+  const dueKey = `${hero.id}:${hero.dueAt}`
+
   useEffect(() => {
-    if (data.seconds !== 0 || data.paused || data.prompted) return
-    markPrompted()
-    if (sheet) setToast(`${data.activityName} is due.`)
+    if (data.routineDueAt <= 0 || hero.seconds > 0 || data.promptedKey === dueKey) return
+    if (data.paused && hero.id === "routine") return
+    markPrompted(dueKey)
+    if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        new Notification(hero.name, { body: "This one is due.", tag: hero.id })
+      } catch {
+        /* the in-app reminder still opens */
+      }
+    }
+    if (sheet) setToast(`${hero.name} is due.`)
     else setSheet({ kind: "reminder" })
-  }, [data.seconds, data.paused, data.prompted, data.activityName, sheet, markPrompted])
+  }, [data.routineDueAt, data.paused, data.promptedKey, dueKey, hero.seconds, hero.id, hero.name, sheet, markPrompted])
 
   const scene = sceneName(data.preview)
   const rate = consistency(data.doneCount, data.missed)
@@ -114,50 +131,51 @@ export function PaceApp() {
     setSheet(null)
   }
 
+  function enableAlerts() {
+    if (typeof Notification === "undefined") {
+      notify("This browser can't send alerts.")
+      return
+    }
+    if (Notification.permission === "granted") {
+      notify("Alerts are on.")
+      return
+    }
+    void Notification.requestPermission().then((result) => {
+      notify(result === "granted" ? "Alerts are on." : "Alerts stay off.")
+    })
+  }
+
   function finishActive() {
-    if (data.paused) {
-      pace.commit({ ...data, paused: false })
+    const current = promiseList(data)[0]
+    if (data.paused && current.id === "routine") {
+      pace.commit(pauseRoutine(data))
       notify("Resumed.")
       return
     }
-    const doneCount = data.doneCount + 1
-    pace.commit({
-      ...data,
-      paused: false,
-      doneCount,
-      seconds: data.interval * 60,
-      prompted: false,
-    })
+    const next = keepPromise(data, current.id)
+    pace.commit(next)
     close()
-    notify(`Kept. ${doneCount} today.`)
+    notify(`Kept. ${next.doneCount} today.`)
   }
 
   function snooze(which?: "water" | "book") {
-    if (which === "water") pace.commit({ ...data, water: 300 })
-    else if (which === "book") pace.commit({ ...data, book: 300 })
-    else pace.commit({ ...data, paused: false, seconds: 300, prompted: false })
+    const id = which ?? promiseList(data)[0].id
+    pace.commit(snoozePromise(data, id))
     close()
     notify("Snoozed for 5 minutes.")
   }
 
   function skipActive() {
-    const missed = data.missed + 1
-    pace.commit({
-      ...data,
-      missed,
-      paused: false,
-      seconds: data.interval * 60,
-      prompted: false,
-    })
+    pace.commit(skipPromise(data, promiseList(data)[0].id))
     close()
     notify("Skipped this one.")
   }
 
   function togglePause() {
-    const paused = !data.paused
-    pace.commit({ ...data, paused })
+    const next = pauseRoutine(data)
+    pace.commit(next)
     close()
-    notify(paused ? "Paused." : "Resumed.")
+    notify(next.paused ? "Paused." : "Resumed.")
   }
 
   const page =
@@ -208,6 +226,7 @@ export function PaceApp() {
           notify("Using Nairobi time.")
         }}
         onReminder={() => setSheet({ kind: "reminder" })}
+        onAlerts={enableAlerts}
       />
     )
 
@@ -222,7 +241,7 @@ export function PaceApp() {
               <span className="truncate">{scene}</span>
             </div>
             <div className="flex shrink-0 gap-1.5">
-              <button type="button" className="chip chip-icon" aria-label="Reminders" onClick={() => setSheet({ kind: "reminder" })}>
+              <button type="button" className="chip chip-icon" aria-label="Alerts" onClick={enableAlerts}>
                 <Bell className="size-4" strokeWidth={1.75} />
               </button>
             </div>
@@ -312,17 +331,21 @@ function Today({
   onExtra: (id: string) => void
   onRhythm: () => void
 }) {
+  const list = promiseList(data)
+  const hero = list[0]
+  const rest = list.slice(1)
   const due =
-    data.paused
+    data.paused && hero.id === "routine"
       ? "Paused"
-      : data.seconds === 0
+      : hero.seconds === 0
         ? "Due now"
         : now == null
-          ? everyLabel(data.interval)
-          : `${everyLabel(data.interval)} · due ${clockTime(now + data.seconds / 60)}`
+          ? everyLabel(hero.every)
+          : `${everyLabel(hero.every)} · due ${clockTime(now + hero.seconds / 60)}`
   const tasksDone = data.tasks.filter((t) => t.done).length
   const projectPct = data.tasks.length ? Math.round((tasksDone / data.tasks.length) * 100) : 0
   const goalPct = Math.min(100, Math.round((data.saving / data.savingTarget) * 100))
+  const resume = data.paused && hero.id === "routine"
 
   return (
     <div className="px-6 pt-4 pb-6">
@@ -337,13 +360,13 @@ function Today({
       <p className="mt-0.5 text-sm text-muted-foreground">{dateLabel || "Today"}</p>
 
       <div className="mt-4">
-        <h2 className="truncate text-base font-medium">{data.activityName}</h2>
-        <Clock seconds={data.seconds} compact />
+        <h2 className="truncate text-base font-medium">{hero.name}</h2>
+        <Clock seconds={hero.seconds} compact />
         <p className="mt-1 text-sm text-muted-foreground">{due}</p>
         <div className="mt-3 flex gap-2">
           <Button className="flex-1" onClick={onDone}>
-            {data.paused ? <Play className="size-4 translate-x-px" strokeWidth={1.75} /> : <Check className="size-4" strokeWidth={2} />}
-            {data.paused ? "Resume" : "Mark done"}
+            {resume ? <Play className="size-4 translate-x-px" strokeWidth={1.75} /> : <Check className="size-4" strokeWidth={2} />}
+            {resume ? "Resume" : "Mark done"}
           </Button>
           <Button variant="secondary" aria-label="Snooze, pause, or edit" onClick={onMore}>
             <Ellipsis className="size-4" strokeWidth={1.75} />
@@ -355,20 +378,16 @@ function Today({
       <section className="mt-6">
         <h2 className="text-sm font-medium">Next</h2>
         <div className="mt-1">
-          <ScheduleRow
-            time={now == null ? "" : clockTime(now + data.water / 60)}
-            title="Drink water"
-            meta="Every hour"
-            remain={countdownLabel(data.water)}
-            onClick={() => onRoutine("water")}
-          />
-          <ScheduleRow
-            time={now == null ? "" : clockTime(now + data.book / 60)}
-            title="Read a book"
-            meta="Every 2 hours"
-            remain={countdownLabel(data.book)}
-            onClick={() => onRoutine("book")}
-          />
+          {rest.map((item) => (
+            <ScheduleRow
+              key={item.id}
+              time={now == null ? "" : clockTime(now + item.seconds / 60)}
+              title={item.name}
+              meta={everyLabel(item.every)}
+              remain={countdownLabel(item.seconds)}
+              onClick={() => (item.id === "routine" ? onMore() : onRoutine(item.id))}
+            />
+          ))}
         </div>
       </section>
 
@@ -517,11 +536,11 @@ function TargetRow({ icon, title, meta, onClick }: { icon: ReactNode; title: str
 function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
-  const rows = weekBars(rate)
+  const rows = weekBars(data.events)
   return (
     <div className="px-6 pt-7 pb-10">
       <h1 className="text-2xl font-medium tracking-tight">Rhythm</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Kept against missed, for today.</p>
+      <p className="mt-1 text-sm text-muted-foreground">What you actually kept, by day.</p>
       <p className="display mt-8 text-6xl">{rate}%</p>
       <p className="mt-3 text-sm text-muted-foreground">
         {data.doneCount} kept · {data.missed} missed or skipped
@@ -541,27 +560,33 @@ function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
           </ResponsiveContainer>
         )}
       </div>
-      <p className="mt-4 text-sm text-muted-foreground">Monday through Saturday are a sample. Today follows what you keep.</p>
+      <p className="mt-4 text-sm text-muted-foreground">Each bar is a real day. Nothing here is filled in for show.</p>
     </div>
   )
 }
 
-function You({ onLive, onReminder }: { onLive: () => void; onReminder: () => void }) {
+function You({ onLive, onReminder, onAlerts }: { onLive: () => void; onReminder: () => void; onAlerts: () => void }) {
   return (
     <div className="px-6 pt-7 pb-10">
       <h1 className="text-2xl font-medium tracking-tight">Marlon</h1>
       <p className="mt-1 text-sm text-muted-foreground">Nairobi, Kenya</p>
-      <h2 className="mt-10 text-base font-medium">Time</h2>
+      <h2 className="mt-10 text-base font-medium">Alerts</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        The landscape follows a full day. Now uses Nairobi time. Sunrise and sunset here are a study, not a forecast.
+        A promise is a time, not a stopwatch. It keeps running if you leave. Alerts fire in this browser while Pace is open or sitting in the background.
       </p>
-      <Button className="mt-4 w-full" onClick={onLive}>
-        Use Nairobi time
+      <Button className="mt-4 w-full" onClick={onAlerts}>
+        Turn on alerts
       </Button>
       <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>
         Preview a reminder
       </Button>
-      <p className="mt-10 text-sm text-muted-foreground">Pace keeps this session on your phone. Reminders are simulated.</p>
+      <h2 className="mt-10 text-base font-medium">Time</h2>
+      <p className="mt-2 text-sm text-pretty text-muted-foreground">
+        The landscape follows Nairobi. Sunrise and sunset here are a study, not a forecast.
+      </p>
+      <Button variant="secondary" className="mt-4 w-full" onClick={onLive}>
+        Use Nairobi time
+      </Button>
     </div>
   )
 }
@@ -670,19 +695,24 @@ function SheetBody(props: {
   commit: (next: PaceData, save?: boolean) => void
 }) {
   const { sheet, data } = props
+  const hero = promiseList(data)[0]
   if (sheet.kind === "options") {
     return (
-      <SheetFrame titleId={props.titleId} title={data.activityName} description={everyLabel(data.interval)}>
+      <SheetFrame titleId={props.titleId} title={hero.name} description={everyLabel(hero.every)}>
         <div className="flex flex-col gap-2">
           <Button variant="secondary" className="w-full" onClick={() => props.onSnooze()}>
             Snooze 5 min
           </Button>
-          <Button variant="secondary" className="w-full" onClick={props.onPause}>
-            {data.paused ? "Resume" : "Pause"}
-          </Button>
-          <Button variant="secondary" className="w-full" onClick={props.onEdit}>
-            Edit activity
-          </Button>
+          {hero.id === "routine" && (
+            <Button variant="secondary" className="w-full" onClick={props.onPause}>
+              {data.paused ? "Resume" : "Pause"}
+            </Button>
+          )}
+          {hero.id === "routine" && (
+            <Button variant="secondary" className="w-full" onClick={props.onEdit}>
+              Edit activity
+            </Button>
+          )}
           <Button variant="destructive" className="w-full" onClick={props.onSkip}>
             Skip this reminder
           </Button>
@@ -699,15 +729,10 @@ function SheetBody(props: {
           <Button
             className="w-full"
             onClick={() => {
-              const doneCount = data.doneCount + 1
-              props.commit({
-                ...data,
-                doneCount,
-                water: sheet.which === "water" ? sheet.every * 60 : data.water,
-                book: sheet.which === "book" ? sheet.every * 60 : data.book,
-              })
+              const next = keepPromise(data, sheet.which)
+              props.commit(next)
               props.onClose()
-              props.notify(`Kept. ${doneCount} today.`)
+              props.notify(`Kept. ${next.doneCount} today.`)
             }}
           >
             <Check className="size-4" strokeWidth={2} />
@@ -784,8 +809,8 @@ function SheetBody(props: {
     return <ExtraSheet extra={extra} data={data} titleId={props.titleId} commit={props.commit} notify={props.notify} onClose={props.onClose} />
   }
   return (
-    <SheetFrame titleId={props.titleId} title={data.activityName} description="This one is due.">
-      <Clock seconds={data.seconds} />
+    <SheetFrame titleId={props.titleId} title={hero.name} description="This one is due.">
+      <Clock seconds={hero.seconds} />
       <div className="mt-6 flex flex-col gap-2">
         <Button className="w-full" onClick={props.onDone}>
           <Check className="size-4" strokeWidth={2} />
@@ -918,7 +943,7 @@ function CreateForm({
         return
       }
       if (edit) {
-        commit({ ...data, activityName: label, interval: n, seconds: n * 60, prompted: false, paused: false })
+        commit(rescheduleRoutine(data, label, n))
         onClose()
         notify("Changes saved.")
         return
