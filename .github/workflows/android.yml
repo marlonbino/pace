@@ -1,0 +1,61 @@
+name: Pace Android beta
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Bundle Pace
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader
+          node --experimental-strip-types src/lib/schedule.test.ts
+          node --experimental-strip-types src/lib/routines.test.ts
+          VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          npm pkg set dependencies.@capacitor/local-notifications=7
+          npx cap add android
+          npx cap sync android
+          grep -q 'local-notifications' android/capacitor.settings.gradle
+      - name: Build and verify beta
+        run: |
+          cd android
+          bash gradlew :app:assembleDebug --no-daemon
+          mkdir ../dist-apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist-apk/Pace-beta.apk
+          cd ../dist-apk
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose Pace-beta.apk
+          sha256sum Pace-beta.apk > Pace-beta.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pace-beta
+          path: dist-apk/
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pace-beta
+      - run: |
+          sha256sum -c Pace-beta.apk.sha256
+          gh release create "android-beta-$GITHUB_RUN_NUMBER" Pace-beta.apk Pace-beta.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Pace Android beta $GITHUB_RUN_NUMBER" --notes "Test build with a temporary debug signature. Local storage only. Export data before uninstalling or changing builds. Reopen periodically to replenish notifications. Locked-device alerts have not been verified."
+        env:
+          GH_TOKEN: ${{ github.token }}

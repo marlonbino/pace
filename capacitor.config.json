@@ -1,0 +1,8 @@
+{
+  "appId": "com.marlonbino.pace.beta",
+  "appName": "Pace",
+  "webDir": "mobile-dist",
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

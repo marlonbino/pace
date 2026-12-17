@@ -263,7 +263,16 @@ export function PaceApp() {
     setSheet(null)
   }
 
+  const planKey = JSON.stringify([data.routines,data.extras,data.quietStart,data.quietEnd,data.timeZone,data.onboarded])
+  useEffect(()=>{
+    if (!import.meta.env.VITE_PACE_ANDROID || !data.onboarded) return
+    const refresh = ()=>window.dispatchEvent(new CustomEvent("pace-plan",{detail:data}))
+    refresh()
+    window.addEventListener("focus",refresh)
+    return ()=>window.removeEventListener("focus",refresh)
+  },[planKey])
   function enableAlerts() {
+    if(import.meta.env.VITE_PACE_ANDROID){window.dispatchEvent(new Event("pace-permission"));return}
     if (typeof Notification === "undefined") {
       notify("This browser can't send alerts.")
       return
@@ -881,7 +890,7 @@ function You({
       </label>
       <h2 className="mt-8 text-base font-medium">Alerts</h2>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
-        Alerts work while Pace is open or in the background. A closed phone will not ring. That needs the installed app.
+        {import.meta.env.VITE_PACE_ANDROID ? "Android beta · On-device data. Enable notifications for up to 128 upcoming reminders. Reopen regularly to refresh. Delivery may be delayed." : "Browser alerts depend on Pace staying active. Background delivery can be delayed."}
       </p>
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
