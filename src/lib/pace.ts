@@ -86,6 +86,8 @@ export type PaceData = {
   promptedKey: string
   events: PaceEvent[]
   scheduleMode: ScheduleMode
+  targetOrder?:string[]
+  avatar?:number
   theme: PaceTheme
   scheduleZone?: string
   timeZone: string
@@ -710,6 +712,8 @@ export function parsePace(o: Partial<PaceData>): PaceData {
     promptedKey: typeof o.promptedKey === "string" ? o.promptedKey : "",
     events: Array.isArray(o.events) ? o.events.filter(isEvent).slice(0, 10000) : [],
     scheduleMode: o.scheduleMode === "rolling" ? "rolling" : "fixed",
+    avatar:typeof o.avatar==="number"&&Number.isInteger(o.avatar)&&o.avatar>=0&&o.avatar<5?o.avatar:undefined,
+    targetOrder:Array.isArray(o.targetOrder)?o.targetOrder.filter(id=>typeof id==="string").slice(0,100):undefined,
     theme: o.theme === "light" || o.theme === "dark" || o.theme === "system" || o.theme === "time" ? o.theme : "time",
     scheduleZone: o.scheduleZone ?? (zone==="local"?undefined:zone),
     timeZone:"local",

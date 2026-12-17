@@ -1,3 +1,5 @@
+import {Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
+import {Moon,Sun} from "lucide-react"
 import { Month } from "./month"
 import * as Dialog from "@radix-ui/react-dialog"
 import {
@@ -105,11 +107,11 @@ function Clock({ seconds, compact }: { seconds: number; compact?: boolean }) {
   const p = parts(seconds)
   return (
     <p className={cn("display clock", compact && "clock-compact")} aria-label={`${p.h} hours ${p.m} minutes ${p.s} seconds`}>
-      {seconds>=3600&&<><span>{p.h}</span><span data-colon>:</span></>}
+      {seconds>=3600&&<><span><Roll value={p.h}/></span><span data-colon>:</span></>}
 
-      <span>{p.m}</span>
+      <span><Roll value={p.m}/></span>
       <span data-colon>:</span>
-      <span data-sec>{p.s}</span>
+      <span data-sec><Roll value={p.s}/></span>
     </p>
   )
 }
@@ -140,7 +142,7 @@ function windowCopy(start: string, end: string, every: number, firstAfter = true
 function downloadPace(data: PaceData) {
   const file = {
     schema: 3,
-    version: import.meta.env.VITE_PACE_VERSION || "0.4.1",
+    version: import.meta.env.VITE_PACE_VERSION || "0.5.0",
     exportedAt: new Date().toISOString(),
     data,
   }
@@ -193,7 +195,7 @@ function RhythmStrip({ data, onOpen }: { data: PaceData; onOpen: () => void }) {
     <button type="button" className="tile beats" onClick={onOpen}>
       <span className="line"><strong>Today’s rhythm</strong><span className="linkish">View insights</span></span>
       <span className="segment" aria-hidden>{pieces.map(part=><i key={part.k} data-k={part.k} style={{width:part.n/sum*100+"%"}}/>)}</span>
-      <span className="line mt-3 text-xs"><span>{kept} kept · {skipped} skipped · {missed} missed</span><b>{exact==null?"":Number(exact.toFixed(1))+"% complete"}</b></span>
+      <span className="line mt-3 text-xs"><span><Roll value={kept}/> kept · <Roll value={skipped}/> skipped · <Roll value={missed}/> missed</span><b>{exact==null?"":<><Roll value={Number(exact.toFixed(1))}/>% complete</>}</b></span>
     </button>
   )
 
@@ -336,10 +338,17 @@ export function PaceApp() {
     notify(routine?.paused ? "Paused." : "Resumed.")
   }
 
+  const look =
+    data.theme === "dark" ||
+    (data.theme === "system" && systemDark) ||
+    (data.theme === "time" && now != null && (now >= 19 * 60 || now < 6 * 60))
+      ? "dark"
+      : "light"
+
   const page =
     tab === "today" ? (
       <Today
-        data={data}
+        data={data} toggleTheme={e=>ink(e,()=>pace.commit({...data,theme:look==="light"?"dark":"light"}))} dark={look==="dark"}
         now={now}
         dateLabel={dateLabel}
         onDone={finishActive}
@@ -356,7 +365,8 @@ export function PaceApp() {
       />
     ) : tab === "targets" ? (
       <Targets
-        data={data}
+        data={data} commit={pace.commit}
+        edit={(id,type)=>setSheet({kind:"create",edit:true,type,id})}
         onNew={() => setSheet({ kind: "choose" })}
         onActive={() => setSheet({ kind: "options" })}
         onRoutine={(id) => setSheet({ kind: "routine", id })}
@@ -375,13 +385,6 @@ export function PaceApp() {
         notify={notify}
       />
     )
-
-  const look =
-    data.theme === "dark" ||
-    (data.theme === "system" && systemDark) ||
-    (data.theme === "time" && now != null && (now >= 19 * 60 || now < 6 * 60))
-      ? "dark"
-      : "light"
 
   return (
     <div className="stage">
@@ -430,7 +433,7 @@ export function PaceApp() {
         {toast && (
           <div className="toast" role="status">
             <div className="toast-row">
-              <span>{toast}</span>
+              <span className="flex items-center gap-2">{(undo||/kept|completed|attained/i.test(toast))&&<DrawTick key={toast}/>} {toast}</span>
               {undo && (
                 <button
                   type="button"
@@ -474,7 +477,7 @@ function NavButton({
 }
 
 function Today({
-  data,
+  data,toggleTheme,dark,
   now,
   dateLabel,
   onDone,
@@ -489,6 +492,8 @@ function Today({
   onBriefing,onTargets,onProfile,onNew,
 }: {
   data: PaceData
+  dark:boolean
+  toggleTheme:(e:React.MouseEvent<HTMLButtonElement>)=>void
   now: number | null
   dateLabel: string
   onDone: () => void
@@ -521,12 +526,13 @@ function Today({
   return (
     <div className="home">
       <header className="line mast"><Mark/><div className="flex gap-2">
+        <button aria-label={dark?"Switch to light":"Switch to dark"} onClick={toggleTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button>
         <button aria-label="Briefing" onClick={onBriefing}><Bell size={19}/></button>
-        <button aria-label="Profile" onClick={onProfile}>{data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
+        <button aria-label="Profile" onClick={onProfile}>{data.avatar!==undefined?<Face n={data.avatar}/>:data.displayName==="there"?<UserRound size={19}/>:data.displayName[0]?.toUpperCase()}</button>
       </div></header>
       <div className="line dateline"><button aria-label="Calendar" onClick={onAgenda}><CalendarDays size={15}/>{dateLabel||"Today"}</button>
       {streak>0&&<button className="streak" onClick={onRhythm}><Flame size={15}/>{streak}-day streak</button>}</div>
-      <h1>{now===null?"Hello":greetingFor(now).replace("Good ","").replace(/^./,s=>s.toUpperCase())}{data.displayName!=="there"?", "+data.displayName:""}<span>.</span></h1>
+      <h1><Decode text={(now===null?"Hello":greetingFor(now).replace("Good ","").replace(/^./,s=>s.toUpperCase()))+(data.displayName!=="there"?", "+data.displayName:"")}/><span>.</span></h1>
       <section className="moment">
         <div className="art"><Landscape minutes={now??data.preview}/></div>
         <div className="line"><span className="eyebrow"><i/>{!hero.id?"Your pace":resume?"Paused":hero.seconds===0?"Due now":"Next reminder"}</span>
@@ -633,7 +639,7 @@ function ProgressRow({
     <button type="button" className="block w-full border-t border-border py-3 text-left first:border-t-0" onClick={onClick}>
       <span className="flex items-baseline justify-between gap-3">
         <span className="font-medium">{title}</span>
-        <span className="text-sm tabular-nums text-muted-foreground">{value}%</span>
+        <span className="text-sm tabular-nums text-muted-foreground"><Roll value={value}/>%</span>
       </span>
       <span className="mt-1 block text-sm text-muted-foreground">{meta}</span>
       <Meter value={value} />
@@ -646,76 +652,26 @@ function listPct(list: Task[]) {
   return Math.round((list.filter((t) => t.done).length / list.length) * 100)
 }
 
-function Targets({
-  data,
-  onNew,
-  onActive,
-  onRoutine,
-  onProject,
-  onGoal,
-  onExtra,
-}: {
-  data: PaceData
-  onNew: () => void
-  onActive: () => void
-  onRoutine: (id: string) => void
-  onProject: () => void
-  onGoal: () => void
-  onExtra: (id: string) => void
-}) {
-  const [query, setQuery] = useState("")
-  const done = data.tasks.filter((t) => t.done).length
-  const q = query.trim().toLowerCase()
-  const extras = data.extras.filter((extra) => !q || extra.name.toLowerCase().includes(q))
-  const show = (label: string) => !q || label.toLowerCase().includes(q)
-  return (
-    <div className="px-6 pt-7 pb-10">
-      <h1 className="text-2xl font-medium tracking-tight">Targets</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Routines, goals, and projects in one list.</p>
-      <input className="field mt-4" value={query} placeholder="Search" aria-label="Search targets" onChange={(e) => setQuery(e.target.value)} />
-      <Button className="mt-4 w-full" onClick={onNew}>
-        <Plus className="size-4" strokeWidth={1.75} />
-        New target
-      </Button>
-      <div className="mt-4">
-        {data.routines
-          .filter((routine) => show(routine.name))
-          .map((routine) => (
-            <TargetRow
-              key={routine.id}
-              icon={<ClockIcon className="size-4" strokeWidth={1.75} />}
-              title={routine.name}
-              meta={routine.paused?"Paused":everyLabel(routine.every)}
-              onClick={() => onRoutine(routine.id)}
-            />
-          ))}
-        {data.tasks.length>0 && show(data.projectName) && <TargetRow icon={<Folder className="size-4" strokeWidth={1.75} />} title={data.projectName} meta={`${done} of ${data.tasks.length} milestones`} onClick={onProject} />}
-        {data.savingName && show(data.savingName) && <TargetRow icon={<Target className="size-4" strokeWidth={1.75} />} title={data.savingName} meta={money(data.saving)} onClick={onGoal} />}
-        {extras.map((extra) => (
-          <TargetRow
-            key={extra.id}
-            icon={extra.type === "project" ? <Folder className="size-4" strokeWidth={1.75} /> : extra.type === "goal" ? <Target className="size-4" strokeWidth={1.75} /> : <ClockIcon className="size-4" strokeWidth={1.75} />}
-            title={extra.name}
-            meta={goalMeta(extra)}
-            onClick={() => onExtra(extra.id)}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function TargetRow({ icon, title, meta, onClick }: { icon: ReactNode; title: string; meta: string; onClick: () => void }) {
-  return (
-    <button type="button" className="flex w-full items-center gap-3 border-t border-border py-4 text-left first:border-t-0" onClick={onClick}>
-      <span className="itemIcon">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">{title}</span>
-        <span className="mt-0.5 block truncate text-sm text-muted-foreground">{meta}</span>
-      </span>
-      <span className="linkish">Manage</span>
-    </button>
-  )
+function Targets({data,commit,edit,onNew,onRoutine,onProject,onGoal,onExtra}:{
+ data:PaceData;commit:(next:PaceData)=>void;edit:(id:string,type:TargetType)=>void
+ onNew:()=>void;onRoutine:(id:string)=>void;onProject:()=>void;onGoal:()=>void;onExtra:(id:string)=>void;onActive:()=>void
+}){
+ const [query,setQuery]=useState("")
+ const q=query.trim().toLowerCase()
+ const rows=[
+  ...data.routines.map(r=>({id:r.id,title:r.name,icon:<ClockIcon size={17}/>,meta:r.paused?"Paused":everyLabel(r.every),open:()=>onRoutine(r.id),edit:()=>edit(r.id,"repeat"),remove:()=>commit(removeRoutine(data,r.id))})),
+  ...data.extras.map(e=>({id:e.id,title:e.name,meta:goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
+  ...(data.tasks.length?[{id:"legacy-project",title:data.projectName,icon:<Folder size={17}/>,meta:projectMeta(data),open:onProject,edit:onProject,remove:()=>commit({...data,projectName:"",tasks:[]})}]:[]),
+  ...(data.savingName?[{id:"legacy-goal",title:data.savingName,icon:<Target size={17}/>,meta:money(data.saving),open:onGoal,edit:onGoal,remove:()=>commit({...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]})}]:[])
+ ]
+ const rank=(id:string)=>data.targetOrder?.indexOf(id)??-1
+ rows.sort((a,b)=>rank(a.id)-rank(b.id))
+ return <div className="px-5 pt-7 pb-10">
+ <h1 className="text-2xl font-medium tracking-tight"><Decode text="Targets"/></h1>
+ <input className="field mt-4" value={query} placeholder="Search" aria-label="Search targets" onChange={e=>setQuery(e.target.value)}/>
+ <Button className="mt-4 w-full" onClick={onNew}><Plus size={16}/>New target</Button>
+ <Board rows={rows.filter(r=>r.title.toLowerCase().includes(q))} searching={!!q} save={ids=>{if(!q)commit({...data,targetOrder:ids})}}/>
+ </div>
 }
 
 function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
@@ -724,12 +680,13 @@ function Rhythm({ data, rate }: { data: PaceData; rate: number }) {
   const rows = weekBars(data.events,Date.now(),data.timeZone)
   return (
     <div className="px-6 pt-7 pb-10">
-      <h1 className="text-2xl font-medium tracking-tight">Rhythm</h1>
+      <h1 className="text-2xl font-medium tracking-tight"><Decode text="Rhythm"/></h1>
       <p className="mt-1 text-sm text-muted-foreground">What you actually kept, by day.</p>
-      <p className="display mt-8 text-6xl">{rate}%</p>
+      <p className="display mt-8 text-6xl"><Roll value={rate}/>%</p>
       <p className="mt-3 text-sm text-muted-foreground">
         {data.doneCount} kept · {data.missed} missed or skipped
       </p>
+      <Depth days={rows}/>
       <h2 className="mt-10 text-base font-medium">Last seven days</h2>
       <div className="mt-4 h-40">
         {mounted && (
@@ -785,7 +742,7 @@ function You({
   return (
     <div className="px-6 pt-7 pb-10">
       <h1 className="text-2xl font-medium tracking-tight">{data.displayName}</h1>
-
+      <Fan selected={data.avatar} choose={avatar=>commit({...data,avatar})}/>
       <AccountPanel cloud={cloud}/>
       <label className="mt-8 block">
         <span className="mb-2 block text-sm font-medium">Name</span>
@@ -800,7 +757,7 @@ function You({
       <h2 className="mt-8 text-base font-medium">Appearance</h2>
       <div className="mt-3 flex flex-wrap gap-2">
         {themes.map((theme) => (
-          <button key={theme.id} type="button" className={cn("chip", data.theme === theme.id && "chip-on")} onClick={() => commit({ ...data, theme: theme.id })}>
+          <button key={theme.id} type="button" className={cn("chip", data.theme === theme.id && "chip-on")} onClick={e=>ink(e,()=>commit({ ...data, theme: theme.id }))}>
             {theme.label}
           </button>
         ))}
@@ -860,7 +817,7 @@ function You({
       {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases">Pace for Android · Releases</a>}
       {import.meta.env.VITE_PACE_ANDROID ? <Button variant="secondary" className="mt-2 w-full" onClick={()=>window.dispatchEvent(new Event("pace-test"))}>Test sound in 10 seconds</Button> : promiseList(data).length>0 && <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>Preview a reminder</Button>}
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.4.1"} · Backup format 3</p>
+      <p className="mt-6 text-center text-sm text-muted-foreground">Pace · {import.meta.env.VITE_PACE_VERSION || "0.5.0"} · Backup format 3</p>
 
     </div>
   )
@@ -998,7 +955,7 @@ function SheetBody(props: {
     return (
       <SheetFrame titleId={props.titleId} title={`Briefing for ${data.displayName}`} description="Counted from this pace. Nothing here is guessed.">
         <p className="text-sm text-muted-foreground">{data.routines.length} routines. {data.doneCount} kept today. {data.missed} missed today.</p>
-        <p className="mt-3 text-sm">{next ? `Next is ${next.name}.` : "Nothing is waiting."}</p>
+        <Stack items={waiting.filter(t=>!data.routines.some(r=>r.id===t.id&&(r.paused||r.pausedUntil>Date.now())))}/>
 {data.tasks.length>0 && <p className="mt-3 text-sm text-muted-foreground">{behind} milestones are still open on {data.projectName}.</p>}
       </SheetFrame>
     )
@@ -1118,7 +1075,7 @@ function SheetBody(props: {
                 else if (tasks[i].done) props.notify("Milestone kept.")
               }}
             >
-              <span className={cn("check", task.done && "on")}>{task.done && <Check className="size-3.5" strokeWidth={2.5} />}</span>
+              <span className={cn("check", task.done && "on")}>{task.done && <DrawTick/>}</span>
               <span className={cn("min-w-0 flex-1", task.done && "text-muted-foreground line-through")}>{task.name}</span>
               {task.day ? <span className="text-sm text-muted-foreground">Day {task.day}</span> : null}
             </button>
@@ -1574,7 +1531,7 @@ function ExtraSheet({
                 if (list.every((t) => t.done)) notify("Project complete.")
               }}
             >
-              <span className={cn("check", task.done && "on")}>{task.done && <Check className="size-3.5" strokeWidth={2.5} />}</span>
+              <span className={cn("check", task.done && "on")}>{task.done && <DrawTick/>}</span>
               <span className={cn("min-w-0 flex-1", task.done && "text-muted-foreground line-through")}>{task.name}</span>
               {task.day ? <span className="text-sm text-muted-foreground">Day {task.day}</span> : null}
             </button>
@@ -1662,7 +1619,7 @@ function Ledger({balance,target,history,update,goal}:{goal?:Extra;balance:number
    setError("");setInput("")
  }
  return <div className="ledger">
- <div className="line" aria-live="polite"><strong className="text-2xl">{money(balance)}</strong><b>{pct}%</b></div>
+ <div className="line" aria-live="polite"><strong className="text-2xl"><Roll value={money(balance)}/></strong><b><Roll value={pct}/>%</b></div>
  <Meter value={pct}/>
  <p className="my-3 text-sm">{balance>=target?"Goal reached":money(target-balance)+" remaining"} · Goal {money(target)}</p>
  {goal&&<div className="mb-4 text-sm"><b>{goalTime(goal)}</b>{goal.startDate&&<p>{goal.startDate} – {goal.endDate}</p>}
