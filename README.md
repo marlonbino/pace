@@ -38,10 +38,18 @@ node --experimental-strip-types src/lib/routines.test.ts
 | `BETTER_AUTH_URL` | Public origin for auth, injected when the app is deployed. |
 | `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` | Injected by the host for Google and other sign-in. Do not commit values. |
 
-Personal records stay in this browser unless someone is signed in. A signed-in copy is one row in `pace_private`, keyed by user id. See [PRIVACY.md](PRIVACY.md) and [HANDOVER.md](HANDOVER.md).
+## Pace Cloud
 
-## Android
+[Web](https://pace-sigma-ten.vercel.app) · [Android beta 2](https://github.com/marlonbino/pace/releases/tag/android-beta-2)
 
-[Download the Android beta](https://github.com/marlonbino/pace/releases/tag/android-beta-1). The first build uses a temporary debug signature. Export data before changing builds. Local data does not sync. Enabling Android notifications schedules up to 128 upcoming reminders over seven days. Reopen regularly to replenish them. Device power management can delay alerts.
+Beta 2 installs as Pace Cloud alongside the old Pace app. Export from the original app and check the JSON file before uninstalling. If the old Android WebView cannot save a file, keep the original installed. Android prevents a separate package from reading its private data.
 
-The Android workflow builds a standalone Vite bundle using the Pace UI, creates a Capacitor project on the runner, runs both scheduler suites, assembles the APK and verifies the signature and SHA-256 before publishing a prerelease. For stable distribution configure durable release signing separately. The calendar was added on web after beta 1.
+To transfer existing data, use You → Import backup on a guest device first. Create an account on the device containing the data to keep. Sign in on the second device. An existing cloud account opens separately from the guest data. Importing inside an account replaces that workspace and syncs the change. Export a copy first.
+
+Local use is supported without registration. Signed-in edits save locally, then sync online while the app is running, including on reconnect and foreground resume. An offline device must reconnect before its edits can appear elsewhere. Concurrent edits require choosing a copy under You. There is no automatic record merge. Sign-out returns to the local guest workspace. This beta retains local account caches. Use a trusted device.
+
+The production API is src/routes/api.cloud.ts. Managed Neon Auth handles email and password independently of the legacy Grok OAuth flag, which stays off. Set DATABASE_URL to the project containing the managed neon_auth schema. Update the auth endpoint and trusted origin in src/lib/cloud.server.ts and the mobile production URL in src/components/pace/cloud.tsx for a different deployment. Only the server accesses Postgres. Migration 0004 adds the account-scoped revisioned backup table. Never ship DATABASE_URL in a client.
+
+Android uses a temporary debug signing identity. Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next seven days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
+
+Cloud integration tests create synthetic test accounts and check session isolation, conflict protection and offline transfer. Use a separate test Neon branch and test deployment for ongoing development.

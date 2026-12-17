@@ -899,7 +899,7 @@ function You({
       <Button className="mt-4 w-full" onClick={onAlerts}>
         Turn on alerts
       </Button>
-      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-1/Pace-beta.apk">Download first beta · offline only</a>}
+      {!import.meta.env.VITE_PACE_ANDROID && <a className="mt-4 block py-3 text-center underline underline-offset-4" href="https://github.com/marlonbino/pace/releases/download/android-beta-2/Pace-beta.apk">Download Pace Cloud for Android · beta</a>}
       <Button variant="secondary" className="mt-2 w-full" onClick={onReminder}>
         Preview a reminder
       </Button>

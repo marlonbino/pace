@@ -1,0 +1,24 @@
+name: Publish verified Pace Cloud beta 2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-cloud-beta.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pace-beta
+          run-id: 50044747106
+          github-token: ${{ github.token }}
+      - name: Publish verified binary from Android run 50044747106
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c Pace-beta.apk.sha256
+          gh release create android-beta-2 Pace-beta.apk Pace-beta.apk.sha256 --repo "$GITHUB_REPOSITORY" --prerelease --title "Pace Cloud · Android beta 2" --notes "Calendar, corrected Android layout and optional Neon sync in You. Install alongside the first beta. Source a08276fdb9cce4b035fd414d72329556fde7692d. Local-first with online backups. Debug signature for testing. Export before switching builds. Physical device alerts unverified."
