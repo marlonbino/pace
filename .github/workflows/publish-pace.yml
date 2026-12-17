@@ -1,0 +1,92 @@
+name: Publish signed Pace Android update
+on:
+  push:
+    branches: [main]
+    paths: ['release/approved.json']
+permissions:
+  contents: read
+  actions: read
+concurrency: pace-android-release
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      code: ${{ steps.check.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(jq -er '.run | numbers' release/approved.json)
+          head=$(jq -er .commit release/approved.json)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > candidate.json
+          jq -e --arg head "$head" '.head_sha==$head and .head_branch=="main" and .conclusion=="success" and .path==".github/workflows/android.yml"' candidate.json
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pace-aligned
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+      - id: check
+        name: Attach signature and verify the package, signer and update order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(sha256sum aligned.apk | cut -d' ' -f1)" = "$(jq -r .apkSha256 release/approved.json)"
+          python3 release/apk.py "$(jq -r .signature release/approved.json)"
+          bin=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$bin/apksigner" verify --verbose --print-certs Pace.apk | tee verification.txt
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' verification.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94' verification.txt
+          "$bin/zipalign" -c -P 16 4 Pace.apk
+          "$bin/aapt" dump badging Pace.apk > badging.txt
+          grep -F "package: name='com.marlonbino.pace.app'" badging.txt | grep -F "versionName='$version'"
+          code=$(head -1 badging.txt | cut -d"'" -f4)
+          test "$code" -eq "$((10000+$(jq -r .run_number candidate.json)))"
+          prev=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$prev" ]]; then
+            gh release download "$prev" -p Pace.apk -D prior
+            "$bin/apksigner" verify --print-certs prior/Pace.apk | grep -F 'Signer #1 certificate SHA-256 digest: 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94'
+            "$bin/aapt" dump badging prior/Pace.apk > prior.txt
+            grep -F "package: name='com.marlonbino.pace.app'" prior.txt
+            test "$code" -gt "$(head -1 prior.txt | cut -d"'" -f4)"
+            test "v$version" != "$prev"
+            test "$(printf '%s\n' "$prev" "v$version"|sort -V|tail -1)" = "v$version"
+          fi
+          sha256sum Pace.apk | tee Pace.apk.sha256
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-pace
+          path: |
+            Pace.apk
+            Pace.apk.sha256
+  publish:
+    runs-on: ubuntu-latest
+    needs: verify
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-pace
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          CODE: ${{ needs.verify.outputs.code }}
+        run: |
+          set -euo pipefail
+          sha256sum -c Pace.apk.sha256
+          gh release create "v$VERSION" Pace.apk Pace.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Pace $VERSION" --notes "Pace for Android 7+. Build $CODE. Stable application ID com.marlonbino.pace.app. Beta 4 and 6 users should keep their existing app installed until they have synced or imported a backup and verified their data. Open You → Check for updates for future releases. Android signing certificate SHA-256 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94."
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" -p Pace.apk -D download
+          cmp Pace.apk download/Pace.apk
+          echo "Published APK download matches verified build"

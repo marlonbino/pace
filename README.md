@@ -38,7 +38,7 @@ node --experimental-strip-types src/lib/routines.test.ts
 | `BETTER_AUTH_URL` | Public origin for auth, injected when the app is deployed. |
 | `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` | Injected by the host for Google and other sign-in. Do not commit values. |
 
-## Pace 0.3.1
+## Pace 1.0.0
 
 [Web](https://pace-sigma-ten.vercel.app) · [Android builds and checksums](https://github.com/marlonbino/pace/releases)
 
@@ -50,6 +50,6 @@ Migration 0005 retains up to four previous revisions per account alongside the l
 
 The production API is src/routes/api.cloud.ts. Managed Neon Auth handles email and password independently of the legacy Grok OAuth flag, which stays off. Set DATABASE_URL to the project containing the managed neon_auth schema. Update the auth endpoint and trusted origin in src/lib/cloud.server.ts and the mobile production URL in src/components/pace/cloud.tsx for a different deployment. Only the server accesses Postgres. Migration 0004 adds the account-scoped revisioned backup table. Never ship DATABASE_URL in a client.
 
-Android uses a temporary debug signing identity. Keep the previous package installed until you have checked the transfer. These beta packages can install alongside older versions. Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next 40 days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
+The stable Android package uses a permanent offline release key. See [Android release and transfer guide](release/README.md). Enable alerts under You and reopen regularly to refresh up to 128 notifications over the next 40 days. Timing depends on Android power management. The Android workflow runs scheduler tests, a mobile layout and offline interaction check, builds the APK and verifies its signature and checksum before publishing.
 
 Cloud integration tests create synthetic test accounts and check session isolation, conflict protection and offline transfer. Use a separate test Neon branch and test deployment for ongoing development.

@@ -3,3 +3,11 @@ node_modules/
 .github_repo
 .env
 .env.*
+
+PaceSigning/
+*.jks
+*.p12
+*.pfx
+*.keystore
+*.dpapi
+*.apk
