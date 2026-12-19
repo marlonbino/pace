@@ -26,14 +26,23 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader playwright-core@1.56.1
           node --experimental-strip-types src/lib/schedule.test.ts
           node --experimental-strip-types src/lib/routines.test.ts
-          VITE_PACE_VERSION="1.3.1" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          npx esbuild mobile/periods.test.ts --bundle --platform=node --alias:@=./src --outfile=/tmp/periods.cjs
+          node /tmp/periods.cjs
+          VITE_PACE_VERSION="1.4.0" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
           grep -Fq '.px-6' mobile-dist/assets/*.css
           node mobile/layout.mjs
           npm pkg set dependencies.@capacitor/local-notifications=7
           npx cap add android
           npx cap sync android
           folder=android/app/src/main/java/com/marlonbino/pace/app
-          cp mobile/PaceDevice.java "$folder/"
+          cp mobile/PaceDevice.java mobile/PaceAlarm.java "$folder/"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          assert '</application>' in s
+          p.write_text(s.replace('<application','<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application',1).replace('</application>','<receiver android:name=".PaceAlarm" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/><action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/></intent-filter></receiver></application>'))
+          PY
           cat > "$folder/MainActivity.java" <<'JAVA'
           package com.marlonbino.pace.app;
           public class MainActivity extends com.getcapacitor.BridgeActivity {
@@ -47,8 +56,8 @@ jobs:
           python3 mobile/brand.py
           sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 24/' android/variables.gradle
           grep 'minSdkVersion = 24' android/variables.gradle
-          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.3.1\"/" android/app/build.gradle
-          grep -F "1.3.1" android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.4.0\"/" android/app/build.gradle
+          grep -F "1.4.0" android/app/build.gradle
           grep -q 'local-notifications' android/capacitor.settings.gradle
       - name: Compile Android release candidate
         run: |
@@ -70,7 +79,7 @@ jobs:
           print('Bundled chime matches source')
           PY
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.app'"
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.3.1'"
+          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.4.0'"
           grep -F 'minSdkVersion = 24' ../android/variables.gradle
           "$(dirname "$aapt")/zipalign" -f -P 16 4 unsigned.apk ../aligned.apk
           cd ..

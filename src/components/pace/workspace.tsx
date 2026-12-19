@@ -203,7 +203,8 @@ export function Insights(props:Space&{create:()=>void}){
 type Device={
  save:(opts:{name:string,text:string})=>Promise<void>
  read:()=>Promise<{text:string}>
- status:(opts:{seconds:number})=>Promise<{state:string}>
+ status:(opts:{seconds:number})=>Promise<{state:string;exact?:boolean;next?:number}>
+ exact:()=>Promise<void>
  settings:()=>Promise<void>
 }
 function native(){return (window as Window&{paceDevice?:Device}).paceDevice}
@@ -223,7 +224,7 @@ function FilesPanel({data,commit,owner}:Space&{owner:string}){
  async function save(){
   try{
    const source=owner==="guest"?"device:"+deviceId():"account:"+await checksum("pace-owner:"+owner)
-   const envelope={schema:4,version:"1.3.1",id:crypto.randomUUID(),source,exportedAt:new Date().toISOString(),data}
+   const envelope={schema:4,version:"1.4.0",id:crypto.randomUUID(),source,exportedAt:new Date().toISOString(),data}
    const digest=await checksum(JSON.stringify(envelope))
    const proof=owner!=="guest"&&navigator.onLine?await fileProof(owner,digest).catch(()=>null):null
    const text=JSON.stringify({...envelope,digest,mac:proof?.mac})
@@ -288,6 +289,7 @@ function FilesPanel({data,commit,owner}:Space&{owner:string}){
 }
 type Switches={enable:()=>void;alerts:boolean;toggleAlerts:(on:boolean)=>void}
 function Alerts({data,commit,enable,alerts,toggleAlerts}:Space&Switches){
+ const [schedule,showSchedule]=useState<{exact?:boolean;next?:number}>({})
  const [status,set]=useState("checking"),[note,tell]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
  const seconds=data.soundSeconds??15,delay=data.testDelay??5,quiet=data.quietStart!==data.quietEnd
@@ -295,7 +297,9 @@ function Alerts({data,commit,enable,alerts,toggleAlerts}:Space&Switches){
   let live=true
   const check=async()=>{
    try{
-    const state=native()?(await native()!.status({seconds})).state:typeof Notification==="undefined"?"unavailable":Notification.permission
+    const device=await native()?.status({seconds})
+    if(live&&device)showSchedule(device)
+    const state=device?device.state:typeof Notification==="undefined"?"unavailable":Notification.permission
     if(live)set(state)
    }catch{if(live)set("unknown")}
   }
@@ -311,6 +315,8 @@ function Alerts({data,commit,enable,alerts,toggleAlerts}:Space&Switches){
  <p>{!alerts?"Off here. Your schedule and check-in history stay intact.":ok?mobile?"Android controls notification volume and Do Not Disturb. Silent routines stay silent.":"Browser alerts are allowed while Pace is running.":status==="denied"?"Allow notifications in your device or browser settings.":"You can always review reminders in Pace."}</p>
  {alerts&&status==="default"&&<button className="chip" onClick={()=>{if(mobile)enable();else Notification.requestPermission().then(set)}}>Allow notifications</button>}
  {mobile&&<>
+ {ok&&<><p>{schedule.next?"Next alert · "+new Date(schedule.next).toLocaleString():"No audible alerts queued in the next 40 days."}</p>
+ {schedule.exact===false&&<><p>Android may delay reminders. Allow precise alarms for better timing.</p><button className="chip" onClick={()=>native()?.exact().catch(()=>tell("Open Alarms & reminders in Android settings."))}>Alarms &amp; reminders</button></>}</>}
  <label>Sound length · {seconds} s<input type="range" min="1" max="30" value={seconds} onChange={e=>commit({...data,soundSeconds:+e.target.value})}/></label>
  <label>Test after · {delay} s<input type="range" min="1" max="120" value={delay} onChange={e=>commit({...data,testDelay:+e.target.value})}/></label>
  <div className="twin"><button disabled={!ok} onClick={()=>window.dispatchEvent(new CustomEvent("pace-test",{detail:{seconds,delay}}))}>Test sound</button><button onClick={()=>native()?.settings()}>Android settings</button></div>

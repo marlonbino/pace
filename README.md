@@ -7,6 +7,7 @@ Pace is an offline-first planner for people balancing repeating commitments, sav
 ## Three scenarios to try
 
 - **An overnight routine.** Set 11 PM to 11 AM, every 30 minutes, with the first reminder after the interval. This produces 24 scheduled times. If you check off three and leave the others unanswered, 21 await review after their grace periods. Select the times you remember doing and confirm the result. Only if you confirm the remaining 21 as missed is your final result 3 of 24, or 12.5%.
+- **A count goal.** Set a target of 57. Two +1 taps leave 55. Change the step for larger increments, subtract to correct progress or undo the last tap. Choose Never to preserve progress after the end date. Weekly, monthly and yearly goals archive the previous period before starting the next.
 - **A monthly savings goal.** Create a KSh 30,000 goal with a start and end date. Add KSh 5,000 to reach 16.7%. Withdraw KSh 2,000 to return to 10%. A withdrawal cannot exceed the recorded balance. Pace tracks entries only and never moves funds.
 - **A project at risk.** Give 12 milestones five days. The initial daily counts are 3, 3, 2, 2 and 2. Start day four with five complete and the original plan calls for five more that day. Preview **Spread the rest evenly** for four today and three tomorrow. Applying the new plan preserves the deadline and completed milestones. You can return to the original plan.
 
@@ -23,7 +24,7 @@ Pace is an offline-first planner for people balancing repeating commitments, sav
 
 The scheduler in [routines.ts](src/lib/routines.ts) uses stable occurrence identifiers. Fixed routines keep their grid and account for elapsed eligible slots. Completion-based routines wait for a response or advance after a gap without inventing a backlog. An unanswered one-time reminder goes to review after five minutes. Replanning in [schedule.ts](src/lib/schedule.ts) uses calendar days and integer counts. A milestone is one unit of work regardless of effort. A suggested split is a planning aid, not a guarantee of capacity.
 
-Android bundles the interface locally. Reopen periodically to refresh up to 128 notifications over the next 40 days. Device power management, channel settings and Do Not Disturb can affect timing or sound. The browser needs an initial online visit to cache the shell. Browser alerts depend on an active app session.
+Android bundles the interface locally. Pace stores the next 40 days of eligible fixed reminders locally. Android arms one timestamp at a time and groups simultaneous reminders. Open Pace periodically to refresh this window. Profile → Alerts shows the next queued alert and links to precise alarm access when available. Completion-based routines schedule their next check-in only. Device power management, channel settings and Do Not Disturb can affect timing or sound. The browser needs an initial online visit to cache the shell. Browser alerts depend on an active app session.
 
 ### Data, recovery and account boundaries
 

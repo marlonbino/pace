@@ -813,3 +813,13 @@ textarea.field {
 .pauseBox input[type=date]{font-size:14px}
 .pauseBox .twin:has(input[type=date]){display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
 @media(max-width:385px){.pauseBox .twin:has(input[type=date]){grid-template-columns:minmax(0,1fr)}}
+
+.goalCounter{display:grid;gap:14px;padding-block:12px}
+.goalCounter .line>strong{font-weight:600;font-size:clamp(26px,8vw,40px);letter-spacing:-.04em;line-height:1.15;overflow-wrap:anywhere}
+.goalCounter .line b{color:var(--accent)}
+.goalCounter p{color:var(--muted-foreground)}
+.goalCounter .twin button{min-height:54px;font-size:18px;font-weight:600;background:var(--muted);color:var(--foreground)}
+.goalCounter .twin button:last-child{background:var(--foreground);color:var(--background)}
+.goalCounter .linkish{min-height:44px}
+.goalCounter .field{margin-top:6px}
+@media(prefers-reduced-motion:reduce){.decode>span:first-child{visibility:visible}.decode>span:last-child{display:none}}

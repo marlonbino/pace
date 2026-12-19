@@ -175,8 +175,10 @@ export function reconcileRoutine(routine: Routine, events: RoutineEvent[], now: 
   if(next.windowed && !next.dueAt){
     next={...next,dueAt:firstSlot(next,Math.max(next.countedFrom,next.pausedUntil),timeZone)}
   }
-  if(next.windowed && (!next.dueAt || next.dueAt>now || next.snoozedUntil>now))return {routine:next,events}
-  const grace = Math.max(0, next.graceMin) * 60_000
+  // A snooze changes when we prompt, while the underlying slot id stays fixed.
+  if(next.snoozedUntil>0&&now<=next.snoozedUntil+Math.max(1500,next.graceMin*60000))return {routine:next,events}
+  if(next.windowed && (!next.dueAt || next.dueAt>now))return {routine:next,events}
+  const grace = Math.max(1500, next.graceMin * 60_000)
   if (next.mode === "rolling") {
     if (next.snoozedUntil > now) return { routine: next, events }
     const gap = rollingAfterGap(next.dueAt, now, next.every, grace)

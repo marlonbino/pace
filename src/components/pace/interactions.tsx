@@ -47,20 +47,20 @@ export function Roll({value}:{value:string|number}){
  return <span className="odometer" aria-label={str}>{Array.from(str,(c,i)=>/\d/.test(c)?<Wheel key={str.length-i} digit={c}/>:<span key={str.length-i}>{c}</span>)}</span>
 }
 export function Decode({text}:{text:string}){
- const [frame,setFrame]=useState(text)
+ const [typed,show]=useState({value:text,length:0})
+ const letters=Array.from(text)
  useEffect(()=>{
-  setFrame(text)
-  if(matchMedia("(prefers-reduced-motion: reduce)").matches)return
-  let n=0
-  const chars="AEHKMNPRSVXZ#%+"
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){show({value:text,length:text.length});return}
+  const chars=Array.from(text)
+  let length=1
+  show({value:text,length})
   const timer=setInterval(()=>{
-   n++
-   setFrame(Array.from(text,(ch,i)=>!/[a-z]/i.test(ch)||i<text.length*n/11?ch:chars[(n*7+i*3)%chars.length]).join(""))
-   if(n>=11)clearInterval(timer)
-  },38)
+   show({value:text,length:++length})
+   if(length>=chars.length)clearInterval(timer)
+  },Math.min(65,Math.max(16,900/chars.length)))
   return ()=>clearInterval(timer)
  },[text])
- return <span className="decode" aria-label={text}><span aria-hidden>{text}</span><span aria-hidden>{frame}</span></span>
+ return <span className="decode" aria-label={text}><span aria-hidden>{text}</span><span aria-hidden>{letters.slice(0,typed.value===text?typed.length:0).join("")}</span></span>
 }
 export function DrawTick(){
  return <svg className="drawtick" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2"><circle cx="12" cy="12" r="10" pathLength="1"/><path d="m7.5 12 3 3 6-6" pathLength="1"/></svg>

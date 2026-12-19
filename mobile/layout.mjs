@@ -1,7 +1,11 @@
-import {cancelPace} from "./alerts.mjs"
+import {cancelPace,groupAlerts} from "./alerts.mjs"
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
 import assert from 'node:assert/strict'
+const batch=groupAlerts(Array.from({length:600},(_,i)=>({at:Math.floor(i/2),name:"Task "+i})))
+assert.equal(batch.length,300)
+assert.deepEqual(batch.at(-1),[299,"Task 598","Task 599"])
+console.log("300 alarm timestamps and overlapping reminders passed")
 let scheduled=[1,2,128,99001,500].map(id=>({id}))
 const mock={getPending:async()=>({notifications:scheduled}),cancel:async({notifications})=>{scheduled=scheduled.filter(n=>!notifications.includes(n))}}
 await cancelPace(mock)
@@ -183,11 +187,11 @@ try{
  await click('Check for updates')
  await page.getByText(/Offline. Connect to check/).waitFor()
  await page.context().setOffline(false)
- await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.3.2",assets:[{name:"Pace.apk"}]}}))
+ await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.4.1",assets:[{name:"Pace.apk"}]}}))
  await click('Check for updates')
  await page.getByRole("link",{name:"Download update"}).waitFor()
  await page.unroute("https://api.github.com/repos/marlonbino/pace/releases/latest")
- await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.3.1",assets:[{name:"Pace.apk"}]}}))
+ await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.4.0",assets:[{name:"Pace.apk"}]}}))
  await click("Check for updates")
  await page.getByText("You’re up to date.").waitFor()
  console.log("Update checks passed for offline, newer and current versions")
@@ -255,5 +259,28 @@ try{
  await dialog.getByText("Step 1",{exact:true}).click()
  await dialog.getByText("Finish 3 milestones today").waitFor()
  console.log("Targets filters, dated project plan, completion and reversal passed")
+ await click('Close')
+ await page.locator("nav").getByRole("button",{name:"New target",exact:true}).click()
+ await page.getByText("Goal",{exact:true}).click()
+ await page.getByPlaceholder("Target name").fill("Practice reps")
+ await click("Count")
+ await page.getByLabel("How many",{exact:true}).fill("57")
+ await page.getByLabel("Repeat after the end date").selectOption({label:"Never"})
+ await click("Create target")
+ await page.locator(".rowOpen").filter({hasText:"Practice reps"}).click()
+ for(const left of [56,55]){
+  await click("Add 1")
+  await dialog.locator('[aria-label="'+left+' left"]').waitFor()
+ }
+ await click("Subtract 1")
+ await dialog.locator('[aria-label="56 left"]').waitFor()
+ await click("Change step · 1")
+ await dialog.getByLabel("Step per tap").fill("2")
+ await click("Save step")
+ await click("Add 2")
+ await dialog.locator('[aria-label="54 left"]').waitFor()
+ await dialog.getByRole("button",{name:"Undo",exact:true}).click()
+ await dialog.locator('[aria-label="56 left"]').waitFor()
+ console.log("Never, counter, subtraction, custom step and undo passed")
  console.log('Mobile bundle layout, calendar, account and offline check-in passed')
 }finally{await browser.close();server.httpServer.close()}

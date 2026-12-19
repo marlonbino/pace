@@ -21,7 +21,20 @@ public class PaceDevice extends Plugin {
    if(c!=null && c.getImportance()==0)state="channel blocked";
    else if(c!=null && (c.getSound()==null||c.getImportance()<3))state="silent";
   }
-  JSObject result=new JSObject();result.put("state",state);call.resolve(result);
+  JSObject result=new JSObject();result.put("state",state);result.put("exact",PaceAlarm.exact(getContext()));result.put("next",PaceAlarm.next(getContext()));call.resolve(result);
+ }
+ @PluginMethod public void plan(PluginCall call){
+  PaceAlarm.worker.execute(()->{
+   try{PaceAlarm.replace(getContext(),call.getString("items","[]"),call.getInt("seconds",15));call.resolve();}
+   catch(Exception e){call.reject("Unable to schedule alerts",e);}
+  });
+ }
+ @PluginMethod public void exact(PluginCall call){
+  try{
+   if(Build.VERSION.SDK_INT>=31&&!PaceAlarm.exact(getContext()))
+    getActivity().startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+getContext().getPackageName())));
+   call.resolve();
+  }catch(Exception e){call.reject("Alarm settings unavailable");}
  }
  @PluginMethod public void asked(PluginCall call){
   getContext().getSharedPreferences("pace",0).edit().putBoolean("asked",true).apply();call.resolve();

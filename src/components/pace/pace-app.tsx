@@ -23,7 +23,7 @@ import {
   UserRound,
   X,
 } from "lucide-react"
-import { useEffect, useId, useState, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Bar, BarChart, Cell, ResponsiveContainer, XAxis } from "recharts"
 import { Button } from "@/components/ui/button"
 
@@ -117,7 +117,10 @@ function PlanDetail({e,save}:{e:Extra;save:(e:Extra)=>void}){
 function goalMeta(e:Extra){
  if(e.type==="once")return e.done?"Completed":dueText(e.dueAt!)
  if(e.list)return e.list.filter(t=>t.done).length+" of "+e.list.length+" milestones"
- if(e.goalKind==="money")return money(e.amount??0)+" of "+money(e.target??0)+" · "+goalTime(e)
+ if(e.goalKind==="count"||e.goalKind==="money"){
+  const fmt=(n:number)=>e.goalKind==="money"?money(n):n.toLocaleString()
+  return fmt(Math.max(0,(e.target||0)-(e.amount||0)))+" left · "+fmt(e.amount||0)+" of "+fmt(e.target||0)+(e.endDate?" · "+goalTime(e):"")
+ }
  return e.info
 }
 
@@ -238,7 +241,7 @@ export function PaceApp() {
   }
   const pace = usePace(account?.id??null,true)
   const cloud=useCloud(account,pace.data,pace.commit,pace.now!==null)
-  const { data, now, dateLabel, markPrompted } = pace
+  const { data, now, dateLabel } = pace
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const [tab, setTab] = useState<Tab>("today")
   const [sheet, setSheet] = useState<Sheet | null>(null)
@@ -264,30 +267,27 @@ export function PaceApp() {
   }, [toast])
 
   const hero = promiseList(data)[0] ?? { id: "", name: "Nothing due", every: 30, seconds: 0, dueAt: 0 }
-  const dueKey = `${hero.id}:${hero.dueAt}`
-
-  useEffect(() => {
-    const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
-    if (!alerts || !hero.id || hero.seconds > 0 || data.promptedKey === dueKey) return
-    if (heroRoutine?.paused || (heroRoutine && heroRoutine.pausedUntil > Date.now())) return
-    if (now != null && quietNow(data, now) && (data.muteHigh||heroRoutine?.priority !== "high")) return
-    markPrompted(dueKey)
-    if (heroRoutine?.alert === "silent") {
-      if (sheet) setToast(`${hero.name} is due.`)
-      else setSheet({ kind: "reminder",key:dueKey })
-      return
+  const keyFor=(id:string,at:number)=>id+":"+at+":"+(data.routines.find(r=>r.id===id)?.snoozedUntil||0)
+  const dueKey=keyFor(hero.id,hero.dueAt)
+  const notified=useRef(new Set<string>())
+  useEffect(()=>{
+    if(!alerts||now===null)return
+    const due=promiseList(data).filter(item=>{
+      const r=data.routines.find(r=>r.id===item.id)
+      return !item.seconds&&!r?.paused&&!(r&&r.pausedUntil>Date.now())&&(!quietNow(data,now)||(!data.muteHigh&&r?.priority==="high"))
+    })
+    const pending=due.filter(item=>!notified.current.has(keyFor(item.id,item.dueAt)))
+    notified.current=new Set(due.map(item=>keyFor(item.id,item.dueAt)))
+    if(!pending.length)return
+    const names=pending.map(item=>item.name).join(", ")
+    const audible=pending.filter(item=>data.routines.find(r=>r.id===item.id)?.alert!=="silent")
+    if(audible.length&&!import.meta.env.VITE_PACE_ANDROID&&document.hidden&&typeof Notification!=="undefined"&&Notification.permission==="granted"){
+      try{new Notification(audible.length===1?audible[0].name:audible.length+" reminders due",{body:audible.length===1?"Open Pace to check in.":audible.map(x=>x.name).join(", "),tag:"pace-"+keyFor(audible[0].id,audible[0].dueAt)})}catch{}
     }
-    if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      try {
-        new Notification(hero.name, { body: "This one is due.", tag: hero.id })
-      } catch {
-        /* the in-app reminder still opens */
-      }
-    }
-    if (sheet) setToast(`${hero.name} is due.`)
-    else setSheet({ kind: "reminder",key:dueKey })
-  }, [alerts,data.routines, data.promptedKey, data.quietStart, data.quietEnd, dueKey, hero.seconds, hero.id, hero.name, now, sheet, markPrompted])
-
+    if(sheet&&sheet.kind!=="reminder")setToast(names+" · due now")
+    else if(due.length>1||pending[0].id!==hero.id)setSheet({kind:"briefing"})
+    else setSheet({kind:"reminder",key:dueKey})
+  },[alerts,data,now,sheet,dueKey,hero.id])
  useEffect(()=>{if(sheet?.kind==="reminder"&&sheet.key!==dueKey)setSheet(null)},[dueKey,sheet])
  useEffect(()=>{const review=()=>{setSheet({kind:"briefing"})};window.addEventListener("pace-open",review);return()=>window.removeEventListener("pace-open",review)},[])
 
@@ -683,7 +683,7 @@ function Targets({data,commit,edit,create,onNew,onRoutine,onProject,onGoal,onExt
  const q=query.trim().toLowerCase()
  const rows=[
   ...data.routines.map(r=>({id:r.id,title:r.name,icon:<ClockIcon size={17}/>,meta:r.paused?"Paused":r.pausedUntil>Date.now()?"Paused until "+dueText(r.pausedUntil):dueText(r.snoozedUntil||r.dueAt)+" · "+everyLabel(r.every),open:()=>onRoutine(r.id),edit:()=>edit(r.id,"repeat"),remove:()=>commit(removeRoutine(data,r.id))})),
-  ...data.extras.map(e=>({id:e.id,title:e.name,meta:outcome(e)?(outcome(e)?.kind==="kept"?"Done":outcome(e)?.kind==="pending"?"Needs review":outcome(e)!.kind)+" · "+dueText(e.dueAt!):e.goalKind==="count"?(e.amount||0)+" of "+e.target:e.goalKind==="yesno"?(e.done?e.amount?"Attained":"Missed":"Open"):goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
+  ...data.extras.map(e=>({id:e.id,title:e.name,meta:outcome(e)?(outcome(e)?.kind==="kept"?"Done":outcome(e)?.kind==="pending"?"Needs review":outcome(e)!.kind)+" · "+dueText(e.dueAt!):e.goalKind==="yesno"?(e.done?e.amount?"Attained":"Missed":"Open"):goalMeta(e),icon:e.type==="project"?<Folder size={17}/>:e.type==="goal"?<Target size={17}/>:<Bell size={17}/>,open:()=>onExtra(e.id),edit:()=>edit(e.id,e.type),remove:()=>commit({...data,extras:data.extras.filter(t=>t.id!==e.id)})})),
   ...(data.tasks.length?[{id:"legacy-project",title:data.projectName,icon:<Folder size={17}/>,meta:projectMeta(data),open:onProject,edit:onProject,remove:()=>commit({...data,projectName:"",tasks:[]})}]:[]),
   ...(data.savingName?[{id:"legacy-goal",title:data.savingName,icon:<Target size={17}/>,meta:money(data.saving),open:onGoal,edit:onGoal,remove:()=>commit({...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]})}]:[])
  ]
@@ -899,13 +899,15 @@ function SheetBody(props: {
   const hero = promiseList(data)[0]
   if (sheet.kind === "briefing") {
     const waiting = promiseList(data)
+    const ready=waiting.filter(t=>!t.seconds&&!data.routines.some(r=>r.id===t.id&&(r.paused||r.pausedUntil>Date.now())))
     const next = waiting[0]
     const behind = data.tasks.filter((task) => !task.done).length
     return (
       <SheetFrame titleId={props.titleId} title={`Briefing for ${data.displayName}`} description="Counted from this pace. Nothing here is guessed.">
 <Review data={data} commit={props.commit}/>
         <p className="text-sm text-muted-foreground">{data.routines.length} routines. {data.doneCount} kept today. {data.missed} missed today.</p>
-        <Stack items={waiting.filter(t=>!data.routines.some(r=>r.id===t.id&&(r.paused||r.pausedUntil>Date.now())))}/>
+        {ready.length>0&&<section className="mt-4"><h3>Due now</h3><Pages items={ready} label="due reminders">{page=>page.map(t=><div className="answerLine" key={t.id}><strong>{t.name}</strong><button onClick={()=>props.commit(keepPromise(data,t.id))}>Done</button><button onClick={()=>props.onSnooze(t.id)}>Snooze</button></div>)}</Pages></section>}
+        <Stack items={waiting.filter(t=>t.seconds>0&&!data.routines.some(r=>r.id===t.id&&(r.paused||r.pausedUntil>Date.now())))}/>
 {data.tasks.length>0 && <p className="mt-3 text-sm text-muted-foreground">{behind} milestones are still open on {data.projectName}.</p>}
       </SheetFrame>
     )
@@ -1149,9 +1151,10 @@ function CreateForm({
   const [alert, setAlert] = useState(current?.alert ?? "standard")
   const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
   const [amount,setAmount]=useState(String(existing?.target??""))
-  const [period,setPeriod]=useState(existing?.info.split(" · ").at(-1)??"Monthly")
+  const [period,setPeriod]=useState(existing?.info.endsWith("Once")?"Never":existing?.info.split(" · ").at(-1)??"Never")
   const [start,setStart]=useState(existing?.startDate??(type==="project"?dateInput():""))
   const [end,setEnd]=useState(existing?.endDate??"")
+  const [step,setStep]=useState(String(existing?.step??1))
   const [goalKind,setGoalKind]=useState<"money"|"count"|"yesno">(existing?.goalKind??"money")
   const [days,setDays]=useState(existing?.info.match(/(\d+) days/)?.[1]??"5")
   const [milestones,setMilestones]=useState(existing?.list?.map(t=>t.name).join("\n")??"")
@@ -1201,8 +1204,9 @@ function CreateForm({
       return
     }
     if (type === "goal") {
-      if(goalKind==="money"&&(!start||!end||end<start))return notify("Choose a start date and an end date in order.")
+      if((goalKind==="money"||period!=="Never"||start||end)&&(!start||!end||end<start))return notify("Choose a start date and an end date in order.")
       const yesno = goalKind === "yesno"
+      if(goalKind==="count"&&!validStep(step))return notify("Enter a positive whole number for each tap.")
       const n = Number(amount.replace(/,/g,""))
       if (!yesno && (!Number.isSafeInteger(n)||n<=0||!/^\d+$|^\d{1,3}(,\d{3})+$/.test(amount))) {
         notify("Choose a positive amount.")
@@ -1214,7 +1218,7 @@ function CreateForm({
         type,
         info: yesno ? `Yes or no · ${period}` : `${goalKind === "count" ? n : money(n)} · ${period}`,
         done:goalKind!=="yesno"?(existing?.amount??0)>=n:existing?.done??false,
-        goalKind,
+        goalKind,step:goalKind==="count"?Number(step.replace(/,/g,"")):existing?.step,
         target: yesno ? 1 : n,
         startDate:start,endDate:end,anchorDay:Number(end.slice(-2)),closed:existing?.closed,
         amount:existing?.amount??0,transactions:existing?.transactions,periodKey:existing?.info.endsWith(period)?existing.periodKey:undefined,
@@ -1376,21 +1380,22 @@ function CreateForm({
               <input className="field" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </label>
             )}
+            {goalKind==="count"&&<label className="mt-4 block">Step per tap<input className="field" inputMode="numeric" value={step} onChange={e=>setStep(e.target.value)}/></label>}
             <label className="mt-4 block">
               <span className="mb-2 block text-sm font-medium">Repeat after the end date</span>
               <select className="field" value={period} onChange={(e) => setPeriod(e.target.value)}>
                 <option>Monthly</option>
-                {goalKind==="money"&&<option>Once</option>}
+                <option>Never</option>
                 <option>Weekly</option>
                 <option>Yearly</option>
               </select>
             </label>
           </>
         )}
-        {type==="goal"&&goalKind==="money"&&<>
-          <label className="mt-4 block">Start date<input className="field" type="date" required value={start} onChange={e=>setStart(e.target.value)}/></label>
-          <label className="mt-4 block">End date<input className="field" type="date" min={start} required value={end} onChange={e=>setEnd(e.target.value)}/></label>
-          <p className="mt-2 text-sm text-muted-foreground">You have through the end of this date to reach 100%. {period!=="Once"&&"The next period starts the following day with a zero balance."}</p>
+        {type==="goal"&&<>
+          <label className="mt-4 block">Start date<input className="field" type="date" required={goalKind==="money"||period!=="Never"||!!end} value={start} onChange={e=>setStart(e.target.value)}/></label>
+          <label className="mt-4 block">End date<input className="field" type="date" min={start} required={goalKind==="money"||period!=="Never"||!!start} value={end} onChange={e=>setEnd(e.target.value)}/></label>
+          <p className="mt-2 text-sm text-muted-foreground">{period==="Never"?(goalKind!=="money"&&!start&&!end?"Dates are optional. Progress never resets.":"Progress stays on this target after the end date."):"The next period starts the following day with zero progress."}</p>
         </>}
         {type === "project" && (
           <>
@@ -1439,9 +1444,12 @@ function ExtraSheet({
     commit({ ...data, extras: data.extras.map((item) => (item.id === extra.id ? next : item)) })
   }
   const [taskFilter,filterTasks]=useState("All")
-  const outcome=extra.type==="once"?data.events.find(v=>v.id==="x:"+extra.id+":"+extra.dueAt):undefined
+  const locked=!!(extra.startDate&&extra.endDate&&(dateInput()<extra.startDate||dateInput()>extra.endDate))
+ const outcome=extra.type==="once"?data.events.find(v=>v.id==="x:"+extra.id+":"+extra.dueAt):undefined
   return (
     <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.info}>
+      {extra.type==="goal"&&extra.goalKind!=="money"&&<>{extra.endDate&&<p>{goalTime(extra)} · {extra.startDate} – {extra.endDate}</p>}
+       {!!extra.closed?.length&&<details><summary>Past periods</summary>{[...extra.closed].reverse().map(c=><p key={c.end}>{c.end} · {c.amount} of {c.target} · {c.amount>=c.target?"Met":"Not met"}</p>)}</details>}</>}
       <PlanDetail e={extra} save={patch}/>
       {outcome?<><p>{outcome.kind==="pending"?"Needs review":outcome.kind}</p>{outcome.kind==="pending"?<Review data={data} commit={commit} only={outcome.id}/>:<Button onClick={()=>answer({data,commit},outcome,outcome.kind==="kept"?"missed":"kept")}>{outcome.kind==="kept"?"Mark missed":"Mark done"}</Button>}</>:extra.goalKind==="money"?<Ledger balance={extra.amount??0} target={extra.target??0} goal={extra} history={extra.transactions??[]} update={(amount,transactions)=>patch({...extra,amount,transactions,done:amount>=extra.target!})}/>:extra.list ? (
 
@@ -1464,15 +1472,13 @@ function ExtraSheet({
             </button>
  ))}</Pages>
         </div>
-      ) : extra.goalKind==="count"?<div>
- <p>{extra.amount||0} of {extra.target}</p><Meter value={ratio(extra.amount||0,extra.target||1)}/>
- <div className="twin mt-4">{[-1,1].map(step=><button key={step} disabled={step<0&&!extra.amount} onClick={()=>{const amount=Math.max(0,(extra.amount||0)+step);patch({...extra,amount,done:amount>=(extra.target||1)})}}>{step<0?"Remove one":"Add one"}</button>)}</div></div>
+      ) : extra.goalKind==="count"?<fieldset disabled={locked}><Counter goal={extra} patch={patch}/></fieldset>
  : extra.goalKind === "yesno" ? (
-        <div className="flex flex-col gap-2">
+        <fieldset disabled={locked} className="flex flex-col gap-2">
           <Button className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 1 }); onClose(); notify("Attained.") }}>Attained</Button>
           <Button variant="secondary" className="w-full" onClick={() => { patch({...extra,done:false,amount:0}); onClose(); notify("Still open.") }}>Not yet</Button>
           <Button variant="destructive" className="w-full" onClick={() => { patch({ ...extra, done: true, amount: 0 }); onClose(); notify("Missed.") }}>Missed</Button>
-        </div>
+        </fieldset>
       ) : (
         <Button
           className="w-full"
@@ -1532,6 +1538,32 @@ function LegacyTools({data,commit,close,goal=false}:{data:PaceData;commit:(d:Pac
  <DeleteTarget name={original} remove={()=>{commit(goal?{...data,savingName:"",saving:0,savingsLog:[],goalPeriods:[]}:{...data,projectName:"",tasks:[]});close()}}/></>
 }
 
+function validStep(value:string){
+ return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value)&&Number.isSafeInteger(Number(value.replace(/,/g,"")))&&Number(value.replace(/,/g,""))>0
+}
+function Counter({goal,patch}:{goal:Extra;patch:(e:Extra)=>void}){
+ const total=goal.target||1,amount=goal.amount||0,left=Math.max(0,total-amount)
+ const step=Number.isSafeInteger(goal.step)&&goal.step!>0?goal.step!:1
+ const [draft,edit]=useState<string|null>(null)
+ const [undo,remember]=useState<{before:number;after:number}|null>(null)
+ const fmt=(v:number)=>v.toLocaleString()
+ const move=(next:number)=>{
+   remember({before:amount,after:next})
+   patch({...goal,amount:next,done:next>=total})
+ }
+ return <section className="goalCounter">
+ <div className="line"><strong aria-live="polite" aria-label={fmt(left)+" left"}><Roll value={fmt(left)}/> left</strong><b>{ratio(amount,total)}%</b></div>
+ <Meter value={ratio(amount,total)}/>
+ <p>{fmt(amount)} of {fmt(total)} completed{!left?" · Goal reached":""}</p>
+ <div className="twin"><button disabled={!amount||draft!==null} aria-label={"Subtract "+fmt(Math.min(amount,step))} onClick={()=>move(Math.max(0,amount-step))}>− {fmt(amount?Math.min(amount,step):step)}</button>
+ <button disabled={!left||draft!==null} aria-label={"Add "+fmt(Math.min(step,left))} onClick={()=>move(amount+Math.min(step,left))}>+ {fmt(left?Math.min(step,left):step)}</button></div>
+ {draft===null?<div className="line"><button className="linkish" onClick={()=>edit(String(step))}>Change step · {fmt(step)}</button>
+ {undo&&undo.after===amount&&<button className="linkish" onClick={()=>{patch({...goal,amount:undo.before,done:undo.before>=total});remember(null)}}>Undo</button>}</div>:<>
+ <label>Step per tap<input className="field" inputMode="numeric" value={draft} onChange={e=>edit(e.target.value)}/></label>
+ {!validStep(draft)&&<p role="alert">Enter a positive whole number.</p>}
+ <div className="twin"><button onClick={()=>edit(null)}>Cancel</button><button disabled={!validStep(draft)} onClick={()=>{patch({...goal,step:Number(draft.replace(/,/g,""))});edit(null)}}>Save step</button></div></>}
+ </section>
+}
 type Entry=PaceData["savingsLog"][number]
 function Ledger({balance,target,history,update,goal}:{goal?:Extra;balance:number;target:number;history:Entry[];update:(balance:number,entries:Entry[])=>void}){
  const [input,setInput]=useState("")
@@ -1551,7 +1583,7 @@ function Ledger({balance,target,history,update,goal}:{goal?:Extra;balance:number
  return <div className="ledger">
  <div className="line" aria-live="polite"><strong className="text-2xl"><Roll value={money(balance)}/></strong><b><Roll value={pct}/>%</b></div>
  <Meter value={pct}/>
- <p className="my-3 text-sm">{balance>=target?"Goal reached":money(target-balance)+" remaining"} · Goal {money(target)}</p>
+ <p className="my-3 text-sm" aria-live="polite"><strong>{balance>=target?"Goal reached":money(target-balance)+" left"}</strong> · Goal {money(target)}</p>
  {goal&&<div className="mb-4 text-sm"><b>{goalTime(goal)}</b>{goal.startDate&&<p>{goal.startDate} – {goal.endDate}</p>}
  {!!goal.closed?.length&&<details><summary>Past periods</summary>{[...goal.closed].reverse().map(c=><p key={c.end}>{c.end} · {money(c.amount)} of {money(c.target)} · {c.amount>=c.target?"Met":"Not met"}</p>)}</details>}</div>}
  <label className="block text-sm">Amount (KSh)<input className="field mt-2" inputMode="numeric" value={input} placeholder="0" onChange={e=>{setInput(e.target.value);setError("")}}/></label>
@@ -1571,7 +1603,7 @@ function Updates({data}:{data:PaceData}){
  const [busy,setBusy]=useState(false)
  const [available,setAvailable]=useState("")
  const mobile=import.meta.env.VITE_PACE_ANDROID==="true"
- const current=import.meta.env.VITE_PACE_VERSION||"1.3.1"
+ const current=import.meta.env.VITE_PACE_VERSION||"1.4.0"
  async function check(){
   setAvailable("")
   if(!navigator.onLine){setMessage("Offline. Connect to check for updates.");return}

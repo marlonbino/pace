@@ -4,3 +4,12 @@ export async function cancelPace(alarms){
  if(notifications.length)await alarms.cancel({notifications})
  if((await alarms.getPending()).notifications.some(owned))throw Error("Pending alerts")
 }
+
+export function groupAlerts(items){
+ const groups=[]
+ for(const {at,name} of items){
+  if(groups.at(-1)?.[0]!==at)groups.push([at])
+  groups.at(-1).push(name)
+ }
+ return groups
+}

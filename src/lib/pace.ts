@@ -28,6 +28,7 @@ export type Extra = {
   every?: number
   dueAt?: number
   mode?: ScheduleMode
+  step?: number
   amount?: number
   target?: number
   pausedUntil?: number
@@ -258,7 +259,7 @@ function applyMirror(d: PaceData): PaceData {
 function routineSeconds(routine: Routine, now: number) {
   if (routine.paused) return Math.max(0, Math.ceil(routine.pausedRemainingMs / 1000))
   if (routine.pausedUntil > now) return Math.ceil((routine.pausedUntil - now) / 1000)
-  if (routine.snoozedUntil > now) return remainingSec(routine.snoozedUntil, now)
+  if (routine.snoozedUntil > 0) return remainingSec(routine.snoozedUntil, now)
   return routine.dueAt > 0 ? remainingSec(routine.dueAt, now) : routine.leadSec
 }
 
@@ -900,9 +901,9 @@ export function dateInput(date=new Date()){
  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-")
 }
 export function rollGoal(e:Extra,nowMs:number){
- if(e.type!=="goal"||e.goalKind!=="money"||!e.endDate||!e.startDate)return e
+ if(e.type!=="goal"||!e.endDate||!e.startDate)return e
  const today=dateInput(new Date(nowMs))
- if(today<=e.endDate||e.info.endsWith("Once"))return e
+ if(today<=e.endDate||/(Once|Never)$/.test(e.info))return e
  let end=e.endDate, start=e.startDate, amount=e.amount??0
  const anchor=e.anchorDay||Number(end.slice(-2))
  const closed=[...(e.closed??[])]

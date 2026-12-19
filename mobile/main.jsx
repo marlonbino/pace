@@ -1,4 +1,4 @@
-import {cancelPace} from "./alerts.mjs"
+import {cancelPace,groupAlerts} from "./alerts.mjs"
 import {Capacitor,registerPlugin} from "@capacitor/core"
 import React from 'react'
 import {createRoot} from 'react-dom/client'
@@ -38,29 +38,38 @@ let queue=Promise.resolve(),previous=''
 async function sync(data){
  const zone=data.timeZone==='local'?Intl.DateTimeFormat().resolvedOptions().timeZone:data.timeZone
  const now=Date.now(),end=now+40*86400000
- const items=planned(data,now+1000,end,zone).filter(({at,priority,silent})=>{
+ const items=planned(data,now,end,zone).filter(({at,priority,silent})=>{
    const z=zoneParts(at,zone)
    return !silent && (priority==='high'&&!data.muteHigh||!inQuietHours(z.hour*60+z.minute,data.quietStart,data.quietEnd))
- }).slice(0,128)
- const key=JSON.stringify([data.soundSeconds,items])
- if(key===previous)return
- const {sound,channelId}=await channel(data.soundSeconds)
- const notifications=(await alarms.getPending()).notifications.filter(n=>n.id<=128)
- if(notifications.length)await alarms.cancel({notifications})
- if(items.length)await alarms.schedule({notifications:items.map(({at,name},i)=>({
-   id:i+1,sound,channelId,title:name,body:'Open Pace to check in.',schedule:{at:new Date(at),allowWhileIdle:true}
- }))})
+ })
+ const groups=JSON.stringify(groupAlerts(items))
+ const seconds=data.soundSeconds||15
+ const key=seconds+":"+groups
+ if(previous===key)return
+ await channel(seconds)
+ await window.paceDevice.plan({items:groups,seconds})
+ if(!previous){
+  const notifications=(await alarms.getPending()).notifications.filter(n=>n.id>=1&&n.id<=128)
+  if(notifications.length)await alarms.cancel({notifications})
+ }
  previous=key
+ window.dispatchEvent(new Event("pace-status"))
 }
 let latest
+setInterval(()=>{if(latest)window.dispatchEvent(new CustomEvent("pace-plan",{detail:latest}))},21600000)
+window.addEventListener("focus",()=>{previous=""})
 window.addEventListener('pace-plan',e=>{
  latest=e.detail
  queue=queue.then(async()=>{
   if(!e.detail.alerts){
    previous=''
+   await window.paceDevice.plan({items:"[]"})
    await cancelPace(alarms)
    window.dispatchEvent(new CustomEvent("pace-tested",{detail:"Scheduled alerts cancelled."}))
-  }else if(latest.alerts&&(await alarms.checkPermissions()).display==='granted')await sync(latest)
+  }else if(latest.alerts){
+   if((await alarms.checkPermissions()).display==='granted')await sync(latest)
+   else {previous='';await window.paceDevice.plan({items:"[]"})}
+  }
  }).catch(()=>window.dispatchEvent(new CustomEvent("pace-tested",{detail:"Could not update scheduled alerts. Check Android settings."})))
 })
 window.addEventListener('pace-permission',async()=>{
@@ -69,7 +78,7 @@ window.addEventListener('pace-permission',async()=>{
  if(ok&&latest){await queue;previous='';if(latest.alerts)await sync(latest)}
  await window.paceDevice?.asked()
  window.dispatchEvent(new Event("pace-status"))
- alert(ok?'Notifications enabled. Reopen Pace regularly to refresh up to 128 reminders over the next 40 days. Android may delay alerts.':'Notifications disabled. Check Android settings.')
+ alert(ok?'Notifications enabled. Reopen Pace regularly to refresh the next 40 days of reminders. Android may delay alerts.':'Notifications disabled. Check Android settings.')
  }catch{alert('Could not schedule notifications. Check Android permissions.')}
 })
 createRoot(document.getElementById('root')).render(<PaceApp/>)
