@@ -25,7 +25,16 @@ jobs:
           run=$(jq -er '.run | numbers' release/approved.json)
           head=$(jq -er .commit release/approved.json)
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > candidate.json
-          jq -e --arg head "$head" '.head_sha==$head and .head_branch=="main" and .conclusion=="success" and .path==".github/workflows/android.yml"' candidate.json
+          jq -e --arg head "$head" '.head_sha==$head and .head_branch=="main" and .status=="completed" and .path==".github/workflows/android.yml"' candidate.json
+          if ! jq -e '.conclusion=="success"' candidate.json; then
+            # Build 10022 passed before the automatic signer stopped for missing secrets.
+            test "$run" = 50506034573
+            test "$head" = 26e7e4e9983d2dc35f9f4962c47a05c32b9ac16b
+            jq -e '.run_number==22 and .conclusion=="failure"' candidate.json
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/155845741005" |
+              jq -e '.run_id==50506034573 and .name=="build" and .conclusion=="success"'
+            test "$(jq -r .apkSha256 release/approved.json)" = f54d3ef3de4c60a7acbd5234d5c9e5173fb495662cf148ddce4f5bb23c5be831
+          fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
