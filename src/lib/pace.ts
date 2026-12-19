@@ -903,7 +903,7 @@ export function dateInput(date=new Date()){
 export function rollGoal(e:Extra,nowMs:number){
  if(e.type!=="goal"||!e.endDate||!e.startDate)return e
  const today=dateInput(new Date(nowMs))
- if(today<=e.endDate||/(Once|Never)$/.test(e.info))return e
+ if(today<=e.endDate||!/(Weekly|Monthly|Yearly)$/.test(e.info))return e
  let end=e.endDate, start=e.startDate, amount=e.amount??0
  const anchor=e.anchorDay||Number(end.slice(-2))
  const closed=[...(e.closed??[])]

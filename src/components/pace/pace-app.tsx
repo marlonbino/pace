@@ -1151,7 +1151,8 @@ function CreateForm({
   const [alert, setAlert] = useState(current?.alert ?? "standard")
   const [excluded, setExcluded] = useState((current?.excludedDates ?? []).join(", "))
   const [amount,setAmount]=useState(String(existing?.target??""))
-  const [period,setPeriod]=useState(existing?.info.endsWith("Once")?"Never":existing?.info.split(" · ").at(-1)??"Never")
+  const [dated,setDated]=useState(!!existing?.endDate)
+  const [period,setPeriod]=useState(!existing?.endDate||!/(Weekly|Monthly|Yearly)$/.test(existing.info)?"Never":existing?.info.split(" · ").at(-1)??"Never")
   const [start,setStart]=useState(existing?.startDate??(type==="project"?dateInput():""))
   const [end,setEnd]=useState(existing?.endDate??"")
   const [step,setStep]=useState(String(existing?.step??1))
@@ -1159,6 +1160,14 @@ function CreateForm({
   const [days,setDays]=useState(existing?.info.match(/(\d+) days/)?.[1]??"5")
   const [milestones,setMilestones]=useState(existing?.list?.map(t=>t.name).join("\n")??"")
 
+  function chooseGoal(kind:typeof goalKind){
+    if(goalKind===kind)return
+    setDated(false)
+    setStart("")
+    setEnd("")
+    setPeriod("Never")
+    setGoalKind(kind)
+  }
   function save() {
     const label = name.trim()
     if (!label) {
@@ -1204,7 +1213,7 @@ function CreateForm({
       return
     }
     if (type === "goal") {
-      if((goalKind==="money"||period!=="Never"||start||end)&&(!start||!end||end<start))return notify("Choose a start date and an end date in order.")
+      if((goalKind==="money"||dated)&&(!start||!end||end<start))return notify("Choose a start date and an end date in order.")
       const yesno = goalKind === "yesno"
       if(goalKind==="count"&&!validStep(step))return notify("Enter a positive whole number for each tap.")
       const n = Number(amount.replace(/,/g,""))
@@ -1216,7 +1225,7 @@ function CreateForm({
         id: `g-${Date.now().toString(36)}`,
         name: label,
         type,
-        info: yesno ? `Yes or no · ${period}` : `${goalKind === "count" ? n : money(n)} · ${period}`,
+        info: (yesno?"Yes or no":goalKind==="count"?n.toLocaleString()+" total":money(n))+(end?" · "+(period==="Never"?"Ends "+end:period):""),
         done:goalKind!=="yesno"?(existing?.amount??0)>=n:existing?.done??false,
         goalKind,step:goalKind==="count"?Number(step.replace(/,/g,"")):existing?.step,
         target: yesno ? 1 : n,
@@ -1370,9 +1379,9 @@ function CreateForm({
         {type === "goal" && (
           <>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className={cn("chip", goalKind === "money" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("money")}>Money</button>
-              <button type="button" className={cn("chip", goalKind === "count" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("count")}>Count</button>
-              <button type="button" className={cn("chip", goalKind === "yesno" && "chip-on")} disabled={!!existing} onClick={() => setGoalKind("yesno")}>Yes or no</button>
+              <button type="button" className={cn("chip", goalKind === "money" && "chip-on")} disabled={!!existing} onClick={()=>chooseGoal("money")}>Money</button>
+              <button type="button" className={cn("chip", goalKind === "count" && "chip-on")} disabled={!!existing} onClick={()=>chooseGoal("count")}>Count</button>
+              <button type="button" className={cn("chip", goalKind === "yesno" && "chip-on")} disabled={!!existing} onClick={()=>chooseGoal("yesno")}>Yes or no</button>
             </div>
             {goalKind !== "yesno" && (
             <label className="mt-4 block">
@@ -1381,22 +1390,25 @@ function CreateForm({
             </label>
             )}
             {goalKind==="count"&&<label className="mt-4 block">Step per tap<input className="field" inputMode="numeric" value={step} onChange={e=>setStep(e.target.value)}/></label>}
-            <label className="mt-4 block">
-              <span className="mb-2 block text-sm font-medium">Repeat after the end date</span>
-              <select className="field" value={period} onChange={(e) => setPeriod(e.target.value)}>
-                <option>Monthly</option>
-                <option>Never</option>
-                <option>Weekly</option>
-                <option>Yearly</option>
-              </select>
-            </label>
+            {goalKind!=="money"&&<label className="pair mt-4">Add dates<input type="checkbox" checked={dated} onChange={e=>{
+              setDated(e.target.checked)
+              if(!e.target.checked){setStart("");setEnd("");setPeriod("Never")}
+            }}/></label>}
+            {(goalKind==="money"||dated)&&<>
+              <label className="mt-4 block">Start date<input className="field" type="date" required value={start} onChange={e=>setStart(e.target.value)}/></label>
+              <label className="mt-4 block">End date<input className="field" type="date" min={start} required value={end} onChange={e=>setEnd(e.target.value)}/></label>
+              {end&&(!start||end>=start)&&<>
+                <label className="mt-4 block">
+                  <span className="mb-2 block text-sm font-medium">Repeat after the end date</span>
+                  <select className="field" value={period} onChange={e=>setPeriod(e.target.value)}>
+                    {["Never","Weekly","Monthly","Yearly"].map(t=><option key={t}>{t}</option>)}
+                  </select>
+                </label>
+                <p className="mt-2 text-sm text-muted-foreground">{period==="Never"?"Progress stays on this target after the end date.":"A new period starts the following day. You can review previous results in Past periods."}</p>
+              </>}
+            </>}
           </>
         )}
-        {type==="goal"&&<>
-          <label className="mt-4 block">Start date<input className="field" type="date" required={goalKind==="money"||period!=="Never"||!!end} value={start} onChange={e=>setStart(e.target.value)}/></label>
-          <label className="mt-4 block">End date<input className="field" type="date" min={start} required={goalKind==="money"||period!=="Never"||!!start} value={end} onChange={e=>setEnd(e.target.value)}/></label>
-          <p className="mt-2 text-sm text-muted-foreground">{period==="Never"?(goalKind!=="money"&&!start&&!end?"Dates are optional. Progress never resets.":"Progress stays on this target after the end date."):"The next period starts the following day with zero progress."}</p>
-        </>}
         {type === "project" && (
           <>
             <label className="mt-4 block">
@@ -1447,7 +1459,7 @@ function ExtraSheet({
   const locked=!!(extra.startDate&&extra.endDate&&(dateInput()<extra.startDate||dateInput()>extra.endDate))
  const outcome=extra.type==="once"?data.events.find(v=>v.id==="x:"+extra.id+":"+extra.dueAt):undefined
   return (
-    <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.info}>
+    <SheetFrame titleId={titleId} title={extra.name} description={extra.type==="once"?goalMeta(extra):extra.type==="goal"&&!extra.endDate?extra.info.split(" · ")[0]:extra.info}>
       {extra.type==="goal"&&extra.goalKind!=="money"&&<>{extra.endDate&&<p>{goalTime(extra)} · {extra.startDate} – {extra.endDate}</p>}
        {!!extra.closed?.length&&<details><summary>Past periods</summary>{[...extra.closed].reverse().map(c=><p key={c.end}>{c.end} · {c.amount} of {c.target} · {c.amount>=c.target?"Met":"Not met"}</p>)}</details>}</>}
       <PlanDetail e={extra} save={patch}/>

@@ -18,6 +18,15 @@ try{
  const page=await browser.newPage({viewport:{width:360,height:800}})
  page.setDefaultTimeout(7000)
  page.on('pageerror',e=>console.error(e.message))
+ await page.addInitScript(()=>{
+  window.invalidHeadings=[]
+  new MutationObserver(()=>{
+   for(const el of document.querySelectorAll("h1 .decode")){
+    const expected=el.getAttribute("aria-label")
+    if(!expected.startsWith(el.lastElementChild.textContent))window.invalidHeadings.push(expected)
+   }
+  }).observe(document,{subtree:true,childList:true,characterData:true})
+ })
  await page.goto("http://127.0.0.1:4173")
  const click=name=>page.getByRole('button',{name,exact:true}).click()
  await page.getByPlaceholder("First name or nickname").fill("Alex")
@@ -263,9 +272,22 @@ try{
  await page.locator("nav").getByRole("button",{name:"New target",exact:true}).click()
  await page.getByText("Goal",{exact:true}).click()
  await page.getByPlaceholder("Target name").fill("Practice reps")
- await click("Count")
+ const repetition=page.getByLabel("Repeat after the end date")
+ for(const kind of ["Yes or no","Count"]){
+  await click(kind)
+  assert.equal(await repetition.count(),0)
+  assert.equal(await dialog.getByLabel("End date",{exact:true}).count(),0)
+  await dialog.getByLabel("Add dates").check()
+  await dialog.getByLabel("Start date",{exact:true}).fill(day(-1))
+  assert.equal(await repetition.count(),0)
+  await dialog.getByLabel("End date",{exact:true}).fill(day(10))
+  assert.equal(await repetition.inputValue(),"Never")
+  await repetition.selectOption({label:"Weekly"})
+  await dialog.getByLabel("Add dates").uncheck()
+  assert.equal(await repetition.count(),0)
+ }
  await page.getByLabel("How many",{exact:true}).fill("57")
- await page.getByLabel("Repeat after the end date").selectOption({label:"Never"})
+
  await click("Create target")
  await page.locator(".rowOpen").filter({hasText:"Practice reps"}).click()
  for(const left of [56,55]){
@@ -281,6 +303,7 @@ try{
  await dialog.locator('[aria-label="54 left"]').waitFor()
  await dialog.getByRole("button",{name:"Undo",exact:true}).click()
  await dialog.locator('[aria-label="56 left"]').waitFor()
+ assert.deepEqual(await page.evaluate(()=>window.invalidHeadings),[])
  console.log("Never, counter, subtraction, custom step and undo passed")
  console.log('Mobile bundle layout, calendar, account and offline check-in passed')
 }finally{await browser.close();server.httpServer.close()}

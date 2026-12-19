@@ -131,3 +131,11 @@ const restored=makeRoutine(JSON.parse(JSON.stringify(timed)))
 assert.equal(planned({routines:[restored],extras:[]} as any,start,start+130*minute,zone)[0].at,timed.dueAt)
 assert.equal(planned({routines:[manual],extras:[]} as any,start,start+130*minute,zone).length,0)
 console.log("Custom pause boundaries, resume, reload, scheduling and review exclusion passed")
+
+const delayed={...pair()[0],graceMin:5,snoozedSlot:start,snoozedUntil:start+10*60000}
+const duringSnoozeGrace=reconcileAll([delayed],[],start+11*60000,zone)
+assert.equal(duringSnoozeGrace.events.length,0)
+assert.equal(duringSnoozeGrace.routines[0].dueAt,start)
+const afterGrace=reconcileAll([delayed],[],start+16*60000,zone)
+assert.equal(afterGrace.events.filter(e=>e.kind==="pending").length,1)
+console.log("Snooze grace preserves original slot and allows check-in")
