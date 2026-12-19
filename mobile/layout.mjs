@@ -1,3 +1,6 @@
+import {readFileSync} from "node:fs"
+const currentVersion=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version
+const newerVersion=currentVersion.replace(/\d+$/,s=>String(Number(s)+1))
 import {cancelPace,groupAlerts} from "./alerts.mjs"
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
@@ -53,6 +56,16 @@ try{
  await mark.waitFor()
  const rect=await mark.boundingBox()
  assert.ok(rect.x>=15&&rect.height>=40,'Missing shared mobile spacing or button height')
+ const heroSlide=page.locator(".slideHero .slideFace")
+ const pos=await heroSlide.boundingBox()
+ await page.mouse.move(pos.x+215,pos.y+70)
+ await page.mouse.down()
+ await page.mouse.move(pos.x+62,pos.y+70,{steps:15})
+ await page.mouse.up()
+ await page.locator('.slideHero .slideTray[aria-hidden="false"]').getByRole("button",{name:"Skip",exact:true}).click()
+ await page.getByText('Skipped this one.',{exact:true}).first().waitFor()
+ await click("Undo")
+ console.log("Reminder slide, skip and undo passed")
  await page.context().setOffline(false)
  await page.reload()
  await page.getByText('Midday walk',{exact:true}).first().waitFor()
@@ -196,11 +209,11 @@ try{
  await click('Check for updates')
  await page.getByText(/Offline. Connect to check/).waitFor()
  await page.context().setOffline(false)
- await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.4.1",assets:[{name:"Pace.apk"}]}}))
+ await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v"+newerVersion,assets:[{name:"Pace.apk"}]}}))
  await click('Check for updates')
  await page.getByRole("link",{name:"Download update"}).waitFor()
  await page.unroute("https://api.github.com/repos/marlonbino/pace/releases/latest")
- await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v1.4.0",assets:[{name:"Pace.apk"}]}}))
+ await page.route("https://api.github.com/repos/marlonbino/pace/releases/latest",route=>route.fulfill({json:{tag_name:"v"+currentVersion,assets:[{name:"Pace.apk"}]}}))
  await click("Check for updates")
  await page.getByText("You’re up to date.").waitFor()
  console.log("Update checks passed for offline, newer and current versions")

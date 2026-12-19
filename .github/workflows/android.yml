@@ -26,6 +26,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Validate Windows signing setup syntax
+        shell: pwsh
+        run: |
+          $parseErrors=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'release/Enable-PaceSigning.ps1').Path,[ref]$null,[ref]$parseErrors)
+          if($parseErrors.Count){throw ($parseErrors | Out-String)}
       - id: meta
         run: |
           version=$(node -p 'require("./package.json").version')

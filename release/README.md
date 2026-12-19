@@ -8,7 +8,18 @@ Keep the beta installed. If signed in, verify the latest backup. Set up the auth
 
 Open the stable app. Sign in with the same email or use You → Import backup. Compare routines, history, balances and dates with the beta. Enable notifications in the stable app, test them, then disable duplicate beta notifications. Never remove or clear the beta before verification.
 
-## Release procedure
+## Automatic releases from main
+
+The Android workflow builds and tests Pace without signing secrets. A separate job in the pace-android environment signs the aligned artifact with apksigner. It checks the pinned certificate, stable package ID, version name, increasing version code and previous release. Only the final publishing job can create a release. It downloads the published APK again and compares the bytes. An existing version is skipped.
+
+### One-time setup on the original signing computer
+
+1. Keep the original key and a verified offline encrypted backup. Use the original Windows account and PowerShell 7.2+ with GitHub CLI authenticated as a repository administrator. Let the first Android run create the pace-android environment.
+2. Review release/Enable-PaceSigning.ps1. It checks the certificate and restricts the environment to main. It puts a separately password-protected copy of the same key and its password into PACE_P12 and PACE_PASSWORD via GitHub CLI standard input. The original files stay on the computer. Protect main and review workflow edits because workflows on that branch can access the signing secrets.
+3. From a trusted checkout run **./release/Enable-PaceSigning.ps1**. Pass -KeyDirectory if needed. This starts a new build on main. To retry a failed signing job on the current main commit instead, supply -RunId followed by the numeric workflow run ID.
+4. For each release bump package.json on main and update the service worker cache and web version labels. Mobile changes also trigger builds. Verify the release download comparison in Actions. If signing fails, leave the installed app in place and rerun failed jobs after resolving the cause.
+
+## Manual release fallback
 
 1. Increment the three-part version in package.json, .github/workflows/android.yml, the web fallback and service worker. Update the mocked versions in mobile/layout.mjs. Keep the Android workflow run counter increasing. The new version code must exceed the last published code.
 2. Build from reviewed main using Pace Android candidate. Check all tests, app ID, version, run SHA, aligned APK SHA-256 and PACE_CONTENT_DIGEST in the build log. Only sign a verified build you authorized.
