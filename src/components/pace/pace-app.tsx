@@ -2,7 +2,7 @@ import {Pages} from "./pages"
 import {LogRows} from "./workspace"
 import {pacePlan} from "@/lib/schedule"
 import {Insights,Profile,Review,answer} from "./workspace"
-import {Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
+import {Slide,type QuickAction,Roll,ink,DrawTick,Decode,Face,Fan,Board,Depth,Stack} from "./interactions"
 import {Moon,Sun} from "lucide-react"
 import { Month } from "./month"
 import * as Dialog from "@radix-ui/react-dialog"
@@ -264,7 +264,7 @@ export function PaceApp() {
       setUndo(null)
     }, 4200)
     return () => window.clearTimeout(id)
-  }, [toast])
+  }, [toast,undo])
 
   const hero = promiseList(data)[0] ?? { id: "", name: "Nothing due", every: 30, seconds: 0, dueAt: 0 }
   const keyFor=(id:string,at:number)=>id+":"+at+":"+(data.routines.find(r=>r.id===id)?.snoozedUntil||0)
@@ -372,7 +372,7 @@ export function PaceApp() {
 
   const page =
     tab === "today" ? (
-<Today
+<Today change={(next,message)=>{setUndo(data);pace.commit(next);notify(message)}}
 review={<Review data={data} commit={pace.commit}/>}
         data={data} toggleTheme={e=>ink(e,()=>pace.commit({...data,theme:look==="light"?"dark":"light"}))} dark={look==="dark"}
         now={now}
@@ -497,7 +497,7 @@ function NavButton({
 }
 
 function Today({
-review,  data,toggleTheme,dark,
+review,change,data,toggleTheme,dark,
   now,
   dateLabel,
   onDone,
@@ -513,6 +513,7 @@ review,  data,toggleTheme,dark,
 }: {
   data: PaceData
 review:ReactNode
+  change:(next:PaceData,message:string)=>void
   dark:boolean
   toggleTheme:(e:React.MouseEvent<HTMLButtonElement>)=>void
   now: number | null
@@ -534,6 +535,53 @@ review:ReactNode
   const list = promiseList(data)
   const hero = list[0] ?? { id: "", name: "Nothing waiting", every: 30, seconds: 0, dueAt: 0 }
   const rest = list.slice(1)
+  const [cash,selectCash]=useState<{id:string;sign:number}|null>(null)
+  const [input,enter]=useState("")
+  const cashGoal=cash&&data.extras.find(e=>e.id===cash.id)
+  const balance=cashGoal?.amount??data.saving
+  const n=Number(input.replace(/,/g,""))
+  const total=balance+(cash?.sign||0)*n
+  const valid=validStep(input)&&Number.isSafeInteger(total)&&total>=0
+  const locked=(e:Extra)=>!!(e.startDate&&e.endDate&&(dateInput()<e.startDate||dateInput()>e.endDate))
+  function update(e:Extra,message:string){
+   change({...data,extras:data.extras.map(t=>t.id===e.id?e:t)},message)
+  }
+  function transact(){
+   if(!cash||!valid||(!cashGoal&&cash.id!=="legacySavings")||(cashGoal&&locked(cashGoal)))return
+   const entry={id:crypto.randomUUID(),at:Date.now(),delta:cash.sign*n,total}
+   const msg=money(total)+" saved"
+   if(cashGoal)update({...cashGoal,amount:total,done:total>=cashGoal.target!,transactions:[entry,...(cashGoal.transactions||[])].slice(0,200)},msg)
+   else change({...data,saving:total,savingsLog:[entry,...data.savingsLog].slice(0,200)},msg)
+   selectCash(null)
+  }
+  function moneyActions(id:string,amount:number){
+   return [1,-1].map(sign=>({label:sign>0?"+ Add":"− Take out",disabled:sign<0&&!amount,run:()=>{enter("");selectCash({id,sign})}}))
+  }
+  function quick(e:Extra):QuickAction[]{
+   if(locked(e))return []
+   const amount=e.amount||0,target=e.target||1
+   if(e.goalKind==="money")return moneyActions(e.id,amount)
+   if(e.goalKind==="count"){
+    const step=Number.isSafeInteger(e.step)&&e.step!>0?e.step!:1
+    return [1,-1].map(sign=>{
+     const delta=sign>0?Math.min(step,Math.max(0,target-amount)):-Math.min(step,amount)
+     return {label:(sign>0?"+ ":"− ")+(Math.abs(delta)||step).toLocaleString(),disabled:!delta,run:()=>update({...e,amount:amount+delta,done:amount+delta>=target},(target-amount-delta).toLocaleString()+" left · "+e.name)}
+    })
+   }
+   if(e.goalKind==="yesno")return [true,false].map(yes=>({label:yes?"Attained":"Missed",run:()=>update({...e,done:true,amount:yes?1:0},yes?"Attained.":"Marked missed.")}))
+   if(e.list)return [true,false].map(done=>{
+    const index=done?e.list!.findIndex(t=>!t.done):e.list!.map(t=>t.done).lastIndexOf(true)
+    return {label:done?"Next done":"Reopen",disabled:index<0,run:()=>{
+     const list=e.list!.map((t,i)=>i===index?{...t,done}:t)
+     update({...e,list,done:list.every(t=>t.done)},(done?"Done · ":"Reopened · ")+list[index].name)
+    }}
+   })
+   return []
+  }
+  function reminderActions(id:string):QuickAction[]{
+   if(!id||data.routines.some(r=>r.id===id&&(r.paused||r.pausedUntil>Date.now())))return []
+   return [{label:"Done",run:()=>change(keepPromise(data,id),"Completed.")},{label:"Skip",run:()=>change(skipPromise(data,id),"Skipped this one.")}]
+  }
   const heroRoutine = data.routines.find((routine) => routine.id === hero.id)
   const due=heroRoutine?.paused?"Until you resume":heroRoutine&&heroRoutine.pausedUntil>Date.now()?"Resumes "+dueText(heroRoutine.pausedUntil):hero.seconds===0?"Due now":(heroRoutine?everyLabel(hero.every):"One time")+" · Due "+dueText(Date.now()+hero.seconds*1000)
 
@@ -555,7 +603,7 @@ review:ReactNode
       <div className="line dateline"><button aria-label="Calendar" onClick={onAgenda}><CalendarDays size={15}/>{dateLabel||"Today"}</button>
       {streak>0&&<button className="streak" onClick={onRhythm}><Flame size={15}/>{streak}-day streak</button>}</div>
       <h1><Decode text={(now===null?"Hello":greetingFor(now).replace("Good ","").replace(/^./,s=>s.toUpperCase()))+(data.displayName!=="there"?", "+data.displayName:"")}/><span>.</span></h1>
-      <section className="moment">
+      <Slide hero key={hero.id+hero.dueAt} name={hero.name} actions={reminderActions(hero.id)}><section className="moment">
         {hero.id&&heroRoutine&&!resume&&<div className="paceTrack" aria-hidden="true">{Array.from({length:32},(_,i)=><i key={i} data-lit={i<32*(1-hero.seconds/(hero.every*60))}/>)}</div>}
         <div className="line"><span className="eyebrow"><i/>{!hero.id?"Your pace":resume?"Paused":hero.seconds===0?"Due now":"Next reminder"}</span>
         {hero.id&&<button className="editpill" onClick={onMore}><Pencil size={14}/> Manage</button>}</div>
@@ -565,10 +613,10 @@ review:ReactNode
         <div className="heroActions">
           <button onClick={onDone}>{resume?<Play size={16}/>:<Check size={17}/>}{resume?"Resume":"Mark done"}</button>
           {!resume&&<button onClick={onSnooze}><ClockIcon size={16}/>Snooze</button>}
-
+          {!resume&&<button onClick={()=>reminderActions(hero.id)[1]?.run()}>Skip</button>}
         </div></>:<><h2 className="heroTitle">No reminders yet</h2><p className="text-sm">What would you like to remember?</p>
           <div className="heroActions"><button onClick={onNew}><Plus size={18}/>Create target</button></div></>}
-      </section>
+      </section></Slide>
 {review}
       {!!actions.length&&<section className="pane workNow"><h2>Left for today</h2>
       <Pages items={actions} label="today tasks">{page=>page.map(({e,p})=><button className="entry" key={e.id} onClick={()=>onExtra(e.id)}><div className="pair"><strong>{e.name}</strong><ChevronRight size={18}/></div><p>{p!.title}</p></button>)}</Pages></section>}
@@ -578,14 +626,13 @@ review:ReactNode
 <div className="line sectionTitle"><h2>Coming up</h2><button className="linkish" onClick={onTargets}>All targets</button></div><div className="tile grouped">
 
           <Pages items={rest} label="upcoming reminders">{page=>page.map((item) => (
-            <ScheduleRow
-              key={item.id}
+            <Slide key={item.id+item.dueAt} name={item.name} actions={reminderActions(item.id)}><ScheduleRow
               time={data.routines.some(r=>r.id===item.id&&r.paused)?"Paused":dueText(Date.now()+item.seconds*1000)}
               title={item.name}
               meta={data.routines.find(r=>r.id===item.id)?.paused?"Paused":data.routines.some(r=>r.id===item.id&&r.pausedUntil>Date.now())?"Resumes":heroRoutine?.id===item.id||data.routines.some(r=>r.id===item.id)?everyLabel(item.every):"One time"}
               remain={countdownLabel(item.seconds)}
               onClick={() => (data.routines.some((routine) => routine.id === item.id) ? onRoutine(item.id) : onExtra(item.id))}
-            />
+            /></Slide>
           ))}</Pages>
         </div>
       </section>}
@@ -595,9 +642,15 @@ review:ReactNode
 
 <Pages label="ongoing targets" items={[
  ...(data.tasks.length?[<ProgressRow key="legacyProject" title={data.projectName} meta={projectMeta(data)} value={projectPct} onClick={onProject}/>]:[]),
- ...(data.savingName?[<ProgressRow key="legacySavings" title={data.savingName} meta={money(data.saving)+" of "+money(data.savingTarget)} value={goalPct} onClick={onGoal}/>]:[]),
- ...targets.map(extra=><ProgressRow key={extra.id} title={extra.name} meta={goalMeta(extra)} value={extra.list?listPct(extra.list):extra.goalKind==="money"||extra.goalKind==="count"?ratio(extra.amount??0,extra.target??0):extra.done?100:0} onClick={()=>onExtra(extra.id)}/>)
+ ...(data.savingName?[<Slide key="legacySavings" name={data.savingName} actions={moneyActions("legacySavings",data.saving)}><ProgressRow title={data.savingName} meta={money(data.saving)+" of "+money(data.savingTarget)} value={goalPct} onClick={onGoal}/></Slide>]:[]),
+ ...targets.map(extra=><Slide key={extra.id} name={extra.name} actions={quick(extra)}><ProgressRow title={extra.name} meta={goalMeta(extra)} value={extra.list?listPct(extra.list):extra.goalKind==="money"||extra.goalKind==="count"?ratio(extra.amount??0,extra.target??0):extra.done?100:0} onClick={()=>onExtra(extra.id)}/></Slide>)
 ]}>{page=>page}</Pages>
+{cash&&<form className="quickMoney" onSubmit={e=>{e.preventDefault();transact()}}>
+<strong>{cashGoal?.name||data.savingName} · {money(balance)}</strong>
+<label>{cash.sign>0?"Add money":"Withdraw"} (KSh)<input autoFocus inputMode="numeric" className="field" value={input} onChange={e=>enter(e.target.value)}/></label>
+<p aria-live="polite">{valid?"New balance · "+money(total):total<0?"You can withdraw up to "+money(balance):"Enter a positive whole amount."}</p>
+<div className="twin"><button type="button" onClick={()=>selectCash(null)}>Cancel</button><button disabled={!valid} type="submit">{cash.sign>0?"Add money":"Withdraw"}</button></div>
+</form>}
         </div>
       </section>}
     </div>

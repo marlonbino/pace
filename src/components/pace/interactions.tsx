@@ -155,3 +155,30 @@ export function Board({rows,save,searching}:{rows:Row[];save:(ids:string[])=>voi
  <AnimatePresence initial={false}>{rows.map((row,i)=><SwipeRow key={row.id} row={row} disabled={searching||ids.length===1} move={step=>move(i,step)} opened={opened===row.id} reveal={reveal}/>)}</AnimatePresence>
  </Reorder.Group></div>
 }
+
+export type QuickAction={label:string;run:()=>void;disabled?:boolean}
+export function Slide({name,actions,children,hero=false}:{name:string;actions:QuickAction[];children:ReactNode;hero?:boolean}){
+ const reduced=useReducedMotion()
+ const x=useMotionValue(0),dragging=useRef(false),root=useRef<HTMLDivElement>(null)
+ const [open,setOpen]=useState(false)
+ function settle(next:boolean){
+  setOpen(next)
+  animate(x,next?-148:0,{duration:reduced?0:.18})
+ }
+ useEffect(()=>{
+  if(!open)return
+  const close=(e:PointerEvent)=>{if(!root.current?.contains(e.target as Node))settle(false)}
+  document.addEventListener("pointerdown",close)
+  return()=>document.removeEventListener("pointerdown",close)
+ },[open])
+ if(!actions.length)return <>{children}</>
+ return <div className={"slideRow"+(hero?" slideHero":"")} ref={root} onKeyDown={e=>{if(e.key==="Escape")settle(false)}}>
+  <div className="slideTray" aria-hidden={!open}>{actions.map(a=><button key={a.label} type="button" disabled={a.disabled||!open} onClick={()=>{settle(false);a.run()}}>{a.label}</button>)}</div>
+  <motion.div className="slideFace" style={{x,touchAction:"pan-y"}} drag="x" dragConstraints={{left:-148,right:0}} dragElastic={0} dragMomentum={false}
+   onDragStart={()=>{dragging.current=true}} onDragEnd={(_,d)=>{settle(d.velocity.x>350?false:d.velocity.x< -350||x.get() < -60);setTimeout(()=>dragging.current=false,120)}}
+   onClickCapture={e=>{if(dragging.current||open){e.stopPropagation();e.preventDefault();if(!dragging.current)settle(false)}}}>
+   {children}
+   {!hero&&<button type="button" className="slideToggle" aria-expanded={open} aria-label={"Quick actions for "+name} onClick={()=>settle(true)}>•••</button>}
+  </motion.div>
+ </div>
+}

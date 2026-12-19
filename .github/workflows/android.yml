@@ -3,13 +3,18 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['mobile/**', '.github/workflows/android.yml']
+    paths: ['mobile/**', 'package.json', '.github/workflows/android.yml']
 permissions:
   contents: read
+concurrency:
+  group: pace-android-build-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +26,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - id: meta
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "PACE_VERSION=$version" >> "$GITHUB_ENV"
       - name: Bundle Pace
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capacitor/local-notifications@7 @fontsource/outfit @fontsource/newsreader playwright-core@1.56.1
@@ -28,7 +39,7 @@ jobs:
           node --experimental-strip-types src/lib/routines.test.ts
           npx esbuild mobile/periods.test.ts --bundle --platform=node --alias:@=./src --outfile=/tmp/periods.cjs
           node /tmp/periods.cjs
-          VITE_PACE_VERSION="1.4.0" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
+          VITE_PACE_VERSION="$PACE_VERSION" VITE_PACE_ANDROID=true npx vite build --config mobile/vite.config.mjs
           grep -Fq '.px-6' mobile-dist/assets/*.css
           node mobile/layout.mjs
           npm pkg set dependencies.@capacitor/local-notifications=7
@@ -56,8 +67,8 @@ jobs:
           python3 mobile/brand.py
           sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 24/' android/variables.gradle
           grep 'minSdkVersion = 24' android/variables.gradle
-          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"1.4.0\"/" android/app/build.gradle
-          grep -F "1.4.0" android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode $((10000+GITHUB_RUN_NUMBER))/; s/versionName .*/versionName \"$PACE_VERSION\"/" android/app/build.gradle
+          grep -F "$PACE_VERSION" android/app/build.gradle
           grep -q 'local-notifications' android/capacitor.settings.gradle
       - name: Compile Android release candidate
         run: |
@@ -79,7 +90,7 @@ jobs:
           print('Bundled chime matches source')
           PY
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "package: name='com.marlonbino.pace.app'"
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='1.4.0'"
+          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging unsigned.apk | grep -F "versionName='$PACE_VERSION'"
           grep -F 'minSdkVersion = 24' ../android/variables.gradle
           "$(dirname "$aapt")/zipalign" -f -P 16 4 unsigned.apk ../aligned.apk
           cd ..
@@ -90,3 +101,106 @@ jobs:
           name: pace-aligned
           path: aligned.apk
           retention-days: 14
+  verify:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'marlonbino/pace'
+    runs-on: ubuntu-latest
+    environment: pace-android
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      code: ${{ steps.check.outputs.code }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pace-aligned
+      - id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          latest=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')
+          if [[ "$latest" == "v$VERSION" ]]; then
+            echo "Already published $latest"
+          else
+            echo 'sign=yes' >> "$GITHUB_OUTPUT"
+          fi
+      - id: sign
+        if: steps.ready.outputs.sign == 'yes'
+        env:
+          PACE_P12: ${{ secrets.PACE_P12 }}
+          PACE_PASSWORD: ${{ secrets.PACE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PACE_P12" || -z "$PACE_PASSWORD" ]]; then
+            echo "::warning::Signing is pending. Configure pace-android using release/Enable-PaceSigning.ps1 and rerun failed jobs."
+            echo "Signing setup pending. No APK was published." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/pace.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PACE_P12" | base64 --decode > "$key"
+          unset PACE_P12
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-pass env:PACE_PASSWORD --key-pass env:PACE_PASSWORD --v2-signing-enabled true --out Pace.apk aligned.apk
+      - id: check
+        if: steps.ready.outputs.sign == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          version: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bin=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$bin/apksigner" verify --verbose --print-certs Pace.apk | tee verification.txt
+          grep -Fx 'Number of signers: 1' verification.txt
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' verification.txt
+          grep -Ex '(V2 Signer:|Signer #1) certificate SHA-256 digest: 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94' verification.txt
+          "$bin/zipalign" -c -P 16 4 Pace.apk
+          "$bin/aapt" dump badging Pace.apk > badging.txt
+          grep -F "package: name='com.marlonbino.pace.app'" badging.txt | grep -F "versionName='$version'"
+          code=$(head -1 badging.txt | cut -d"'" -f4)
+          test "$code" -eq "$((10000+GITHUB_RUN_NUMBER))"
+          prev=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$prev" ]]; then
+            gh release download "$prev" -R "$GITHUB_REPOSITORY" -p Pace.apk -D prior
+            "$bin/apksigner" verify --print-certs prior/Pace.apk | grep -Ex '(V2 Signer:|Signer #1) certificate SHA-256 digest: 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94'
+            "$bin/aapt" dump badging prior/Pace.apk > prior.txt
+            grep -F "package: name='com.marlonbino.pace.app'" prior.txt
+            test "$code" -gt "$(head -1 prior.txt | cut -d"'" -f4)"
+            test "v$version" != "$prev"
+            test "$(printf '%s\n' "$prev" "v$version"|sort -V|tail -1)" = "v$version"
+          fi
+          sha256sum Pace.apk | tee Pace.apk.sha256
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.version != ''
+        with:
+          name: verified-pace
+          path: |
+            Pace.apk
+            Pace.apk.sha256
+  publish:
+    if: needs.verify.outputs.version != ''
+    runs-on: ubuntu-latest
+    needs: verify
+    concurrency: pace-android-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-pace
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          CODE: ${{ needs.verify.outputs.code }}
+        run: |
+          set -euo pipefail
+          sha256sum -c Pace.apk.sha256
+          gh release create "v$VERSION" Pace.apk Pace.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Pace $VERSION" --notes "Pace for Android 7+. Build $CODE. Stable application ID com.marlonbino.pace.app. Beta 4 and 6 users should keep their existing app installed until they have synced or imported a backup and verified their data. Open Profile → Check for updates for future releases. Android signing certificate SHA-256 6d2b7819ebeb4202d4bae7d70b4402445a8c3947aea28d9b01d758b8d32ccf94."
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" -p Pace.apk -D download
+          cmp Pace.apk download/Pace.apk
+          echo "Published APK download matches verified build"

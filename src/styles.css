@@ -823,3 +823,21 @@ textarea.field {
 .goalCounter .linkish{min-height:44px}
 .goalCounter .field{margin-top:6px}
 @media(prefers-reduced-motion:reduce){.decode>span:first-child{visibility:visible}.decode>span:last-child{display:none}}
+
+.slideRow{position:relative;overflow:hidden;isolation:isolate}
+.slideRow+.slideRow{border-top:1px solid var(--border)}
+.slideFace{position:relative;display:flex;align-items:center;background:var(--card)}
+.slideFace>button:first-child{flex:1;min-width:0}
+.slideToggle{min-width:40px;min-height:48px;color:var(--muted-foreground);font-size:13px;letter-spacing:1px}
+.slideTray{position:absolute;inset:5px 0 5px auto;width:144px;display:flex;gap:4px}
+.slideTray button{flex:1;min-width:0;border-radius:12px;background:var(--muted);color:var(--foreground);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.slideTray button:first-child{background:#155ed8;color:white}
+.slideTray button:disabled{opacity:.45}
+.slideHero{border-radius:23px}
+.slideHero .slideFace{display:block;background:var(--background)}
+.slideHero .slideTray{inset:0 0 0 auto}
+.slideHero .slideTray button{border-radius:16px}
+.quickMoney{display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--border)}
+.quickMoney p{font-size:13px;color:var(--muted-foreground)}
+.quickMoney button{min-height:44px}
+.quickMoney button:disabled{opacity:.45}
